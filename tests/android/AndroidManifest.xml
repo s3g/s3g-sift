@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.s3g.sift.navigationtest">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <application android:label="SIFT navigation check" android:debuggable="true" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+        <activity android:name="com.s3g.sift.SiftActivity" android:exported="true" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+    <instrumentation android:name="com.s3g.sift.NavigationCheck" android:targetPackage="com.s3g.sift.navigationtest" />
+</manifest>

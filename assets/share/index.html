@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>s3g SIFT · Web transfer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/share.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>s3g SIFT</h1><span>WEB TRANSFER</span></header>
+    <form id="pair">
+      <label for="code">Pairing code shown on the Thor</label>
+      <div class="actions">
+        <input id="code" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" maxlength="8" required>
+        <button>Pair</button>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="library" hidden>
+      <section aria-labelledby="send-heading">
+        <h2 id="send-heading">Send to SIFT</h2>
+        <p id="folder"></p>
+        <form id="upload" class="actions">
+          <input id="selection" aria-label="Files to send" type="file" multiple>
+          <button id="send" disabled>Send</button>
+        </form>
+        <progress id="progress" max="1" value="0" aria-label="Upload progress" hidden></progress>
+      </section>
+      <section aria-labelledby="files-heading">
+        <h2 id="files-heading">Library files</h2>
+        <ul id="files"></ul>
+      </section>
+      <button id="refresh" type="button">Refresh list</button>
+    </div>
+  </main>
+</body>
+</html>

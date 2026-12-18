@@ -1,0 +1,981 @@
+package com.s3g.sift;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.util.TypedValue;
+import android.view.*;
+import android.widget.*;
+import java.io.File;
+
+final class Controls extends LinearLayout {
+    enum Page { TAKES, SELECT, EDIT, SIFT, EXPORT, SETUP }
+    static final int TAKES_PER_PAGE = 4, HITS_PER_PAGE = 2;
+    static final String[] LAYERS = {"Source", "A", "B", "Rest", "Events", "Bed"};
+    private static final int FACE = 0xff292c22, ACTIVE = 0xff3d432d, LINE = 0xff505341, LABEL = 0xffe3e4cf,
+                             DIM = 0xffb0b39e, LIGHT = 0xffdae6a0, FOCUS = 0xff8ee6ce;
+    private static final int[] FFT = {2048, 4096, 8192};
+    private final SiftActivity app;
+    private final LinearLayout tabs, transport;
+    private final FrameLayout pages;
+    private final LinearLayout[] sheets = new LinearLayout[Page.values().length];
+    private final Key[] tabKeys = new Key[sheets.length], tools = new Key[SiftActivity.Tool.values().length],
+                        sizes = new Key[FFT.length];
+    private final Key[][] layerKeys = new Key[3][LAYERS.length];
+    private final Key[] takeKeys = new Key[TAKES_PER_PAGE], hitKeys = new Key[HITS_PER_PAGE];
+    private final Key[] overlaps = new Key[SpectrumViewRange.Overlap.values().length];
+    private final RecorderDisplay lcd;
+    private final SeekBar scrub, similarity;
+    private final LinearLayout matchRow, lensSheet, peelSheet;
+    private final Key selectLens, siftLens, openPeel, focusLens, applyPeel, peelLens, family, tolerance;
+    private final Key[] lensModes = new Key[StereoLens.Mode.values().length];
+    private final SliderRow lensLow, lensHigh, matchGain, restGain, peelCutoff;
+    private final TextView matchValue;
+    private final Key arm, record, play, pause, stop, zoomIn, zoomOut, fit, full, previous, next, whole,
+        similar, cut, copy, paste, erase, undo, redo, saveWork, editProcess;
+    private final Key find, review, learnA, learnB, export, groupExport, exportReview, exportWhole, input,
+        listen, takePrev, takeNext, hitPrev, hitNext;
+    private final Key newCanvas, params, radius, threshold, minHz, maxHz, blend, gate;
+    private final LinearLayout configSheet, reviewSheet;
+    private final LinearLayout partialSheet;
+    private final Key replaceTrack, addTrack, recallTrack, clearTrack, toneCanvas, residueCanvas, foreground,
+        bed, libraryKey;
+    private final LinearLayout about, aboutFooter;
+    private final Key variations, evolveA, evolveB, groupA, groupB, scene;
+    private final Key aboutKey, aboutBack, openWav, libraryFolder, usbShare, wifiShare, saveAs;
+    private final Key process, separate, previewOriginal, previewEvents, previewBed, eventReview,
+        eventExport, bedExport;
+    private final LinearLayout separationSheet;
+    private final SeekBar durationSlider, sensitivitySlider;
+    private final TextView durationValue, sensitivityValue;
+    private final TextView takeCounter, hitCounter;
+    private boolean dragging, resume;
+    private int lastHeight = -1, lastWidth = -1;
+
+    Controls(Context context, SiftActivity app) {
+        super(context);
+        this.app = app;
+        setOrientation(VERTICAL);
+        setBackgroundColor(0xff191c16);
+        tabs = new LinearLayout(context);
+        addView(tabs);
+        for (Page p : Page.values())
+            tabKeys[p.ordinal()] = key(tabs, p.name(), () -> app.navigate(p), Key.TAB);
+        lcd = new RecorderDisplay(context, app);
+        addView(lcd, new LayoutParams(-1, 0, 1));
+        pages = new FrameLayout(context);
+        addView(pages);
+        for (Page p : Page.values())
+            sheets[p.ordinal()] = sheet();
+        LinearLayout page = sheets[Page.TAKES.ordinal()];
+        for (int i = 0; i < TAKES_PER_PAGE; i += 2) {
+            LinearLayout row = row(page);
+            for (int j = i; j < i + 2; j++) {
+                final int slot = j;
+                takeKeys[j] = key(row, "", () -> {
+                    int at = app.takePage * TAKES_PER_PAGE + slot;
+                    if (at < app.savedTakes.length)
+                        app.openSavedTake(app.savedTakes[at]);
+                });
+            }
+        }
+        LinearLayout r = row(page);
+        libraryKey = key(r, "Browse", app::browseTakes);
+        openWav = key(r, "Open WAV", app::openWav);
+        takePrev = key(r, "‹ Prev", () -> {
+            app.takePage = Math.max(0, app.takePage - 1);
+            app.refresh();
+        });
+        takeCounter = counter(r);
+        takeNext = key(r, "Next ›", () -> {
+            app.takePage++;
+            app.refresh();
+        });
+
+        page = sheets[Page.SELECT.ordinal()];
+        r = row(page);
+        for (SiftActivity.Tool t : SiftActivity.Tool.values())
+            tools[t.ordinal()] = key(r, t.name(), () -> app.chooseTool(t), Key.CHOICE);
+        r = row(page);
+        zoomOut = key(r, "Zoom −", () -> app.field.zoom(.5));
+        zoomIn = key(r, "Zoom +", () -> app.field.zoom(2));
+        fit = key(r, "Fit selection", () -> app.field.fitSelection());
+        full = key(r, "Full view", () -> app.field.fullView());
+        selectLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
+        r = row(page);
+        scene = key(r, "Fragments", app::toggleScenes, Key.CHOICE);
+        previous = key(r, "‹ Frag", () -> app.fragment(-1));
+        whole = key(r, "Whole", app::whole);
+        next = key(r, "Frag ›", () -> app.fragment(1));
+        similar = key(r, "Similar", app::similar);
+        params = key(r, "Params", () -> app.configureTool(true));
+
+        page = sheets[Page.EDIT.ordinal()];
+        layerRow(page, 0);
+        r = row(page);
+        cut = key(r, "Cut", () -> app.edit(TakeEditor.Op.CUT));
+        copy = key(r, "Copy", () -> app.edit(TakeEditor.Op.COPY));
+        paste = key(r, "Paste", () -> app.edit(TakeEditor.Op.PASTE));
+        erase = key(r, "Erase", () -> app.edit(TakeEditor.Op.REMOVE));
+        editProcess = key(r, "Process", app::process);
+        r = row(page);
+        newCanvas = key(r, "New canvas", app::newCanvas);
+        undo = key(r, "Undo", () -> app.historyAction(SiftActivity.HistoryAction.UNDO));
+        redo = key(r, "Redo", () -> app.historyAction(SiftActivity.HistoryAction.REDO));
+        saveWork = key(r, "Save work", () -> EditDialogs.save(app));
+
+        page = sheets[Page.SIFT.ordinal()];
+        r = row(page);
+        find = key(r, "Find all", app::findAll);
+        variations = key(r, "Variations", () -> app.findAll(true));
+        review = key(r, "Review", () -> app.showReview(true));
+        separate = key(r, "Separate", app::openSeparation);
+        process = key(r, "Process", app::process);
+        r = row(page);
+        learnA = learn(r, "Learn A", 0);
+        learnB = learn(r, "Learn B", 2);
+        evolveA = key(r, "Evolve A", () -> app.learnExamples(0, false));
+        evolveB = key(r, "Evolve B", () -> app.learnExamples(1, false));
+        siftLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
+        layerRow(page, 1);
+        matchRow = row(page);
+        matchValue = counter(matchRow);
+        similarity = new SeekBar(context);
+        similarity.setMax(100 - Occurrences.MIN_SIMILARITY);
+        similarity.setContentDescription("Similarity cutoff");
+        similarity.setProgressTintList(ColorStateList.valueOf(LIGHT));
+        similarity.setThumbTintList(ColorStateList.valueOf(FOCUS));
+        similarity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+            public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                if (user) app.setSimilarity(progress + Occurrences.MIN_SIMILARITY);
+            }
+        });
+        addCell(matchRow, similarity, 7);
+        openPeel = key(matchRow,"Spectral peel",() -> app.openWorkPanel(SiftActivity.WorkPanel.PEEL));
+        matchRow.setVisibility(GONE);
+
+        lensSheet = sheet();
+        r = row(lensSheet);
+        key(r,"Back",app::backWorkPanel);
+        for (StereoLens.Mode mode : StereoLens.Mode.values()) {
+            String label = mode == StereoLens.Mode.LEVEL ? "Level" : mode == StereoLens.Mode.BALANCE ? "Balance" : "Coherence";
+            lensModes[mode.ordinal()] = key(r,label,() -> app.changeLens(mode,0,100),Key.CHOICE);
+        }
+        focusLens = key(r,"Focus selection",app::focusLens);
+        lensLow = new SliderRow(row(lensSheet),"Stereo minimum",100,
+            v -> app.changeLens(app.lens.mode, Math.min(v,app.lens.high),app.lens.high));
+        lensHigh = new SliderRow(row(lensSheet),"Stereo maximum",100,
+            v -> app.changeLens(app.lens.mode,app.lens.low,Math.max(v,app.lens.low)));
+
+        peelSheet = sheet();
+        r = row(peelSheet);
+        key(r,"Back",app::backWorkPanel);
+        peelLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
+        applyPeel = key(r,"Apply mix",app::applyPeel);
+        r = row(peelSheet);
+        matchGain = new SliderRow(r,"Matches",60,v -> app.peelLevel(true,v-60));
+        restGain = new SliderRow(r,"Remainder",60,v -> app.peelLevel(false,v-60));
+        peelCutoff = new SliderRow(row(peelSheet),"Peel similarity",100-Occurrences.MIN_SIMILARITY,
+            v -> app.setSimilarity(v+Occurrences.MIN_SIMILARITY));
+
+        page = sheets[Page.EXPORT.ordinal()];
+        layerRow(page, 2);
+        r = row(page);
+        exportWhole = key(r, "Whole take", app::whole);
+        exportReview = key(r, "Review group", () -> app.showReview(true));
+        r = row(page);
+        export = key(r, "Export WAV", app::exportSingle);
+        saveAs = key(r, "Save as…", app::export);
+        groupExport = key(r, "Export group", app::exportGroup);
+
+        page = sheets[Page.SETUP.ordinal()];
+        r = row(page);
+        libraryFolder = key(r, "Library folder", app::chooseFolder);
+        usbShare = key(r, "Share over USB", app::toggleUsbShare, Key.CHOICE);
+        wifiShare = key(r, "Share over Wi-Fi", app::wifiTransfer, Key.CHOICE);
+        listen = key(r, "Listen auto", app::toggleListen, Key.CHOICE);
+        r = row(page);
+        for (int i = 0; i < FFT.length; i++) {
+            final int size = FFT[i];
+            sizes[i] = key(r, "FFT " + size, () -> app.setFft(size), Key.CHOICE);
+        }
+        input = key(r, "Input mic", app::toggleInput, Key.CHOICE);
+        r = row(page);
+        for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values())
+            overlaps[overlap.ordinal()] =
+                key(r, "Overlap " + overlap.label, () -> app.setDisplayOverlap(overlap), Key.CHOICE);
+        aboutKey = key(r, "About", () -> app.showAbout(true));
+        configSheet = sheet();
+        r = row(configSheet);
+        blend = key(r, "Blend", app::cycleBlend, Key.CHOICE);
+        key(r, "Back", () -> app.configureTool(false));
+        r = row(configSheet);
+        threshold = key(r, "Threshold",
+            ()
+                -> app.parameter(app.tool == SiftActivity.Tool.WAND && app.wandAuto
+                        ? SiftActivity.Param.SPREAD
+                        : SiftActivity.Param.FLOOR),
+            Key.CHOICE);
+        minHz = key(r, "Low", () -> app.parameter(SiftActivity.Param.LOW), Key.CHOICE);
+        maxHz = key(r, "High", () -> app.parameter(SiftActivity.Param.HIGH), Key.CHOICE);
+        r = row(configSheet);
+        radius = key(r, "Radius",
+            ()
+                -> app.parameter(app.tool == SiftActivity.Tool.WAND ? SiftActivity.Param.REACH
+                                                                    : SiftActivity.Param.RADIUS),
+            Key.CHOICE);
+        gate = key(r, "Level gate", app::toggleToolLevel, Key.CHOICE);
+
+        partialSheet = sheet();
+        r = row(partialSheet);
+        replaceTrack = key(r, "Replace", () -> {
+            app.harmonicFamily = false;
+            app.addPartials = false;
+            app.refresh();
+        }, Key.CHOICE);
+        addTrack = key(r, "Add / remove", () -> {
+            app.harmonicFamily = false;
+            app.addPartials = true;
+            app.refresh();
+        }, Key.CHOICE);
+        family = key(r,"Family",app::familyMode,Key.CHOICE);
+        tolerance = key(r,"Tolerance",app::familyTolerance);
+        bed = key(r, "Bed", app::bedParameter, Key.CHOICE);
+        r = row(partialSheet);
+        foreground = key(r, "Foreground", () -> app.partialCanvas(Partials.Mix.FOREGROUND));
+        toneCanvas = key(r, "Keep tones", () -> app.partialCanvas(Partials.Mix.TONES));
+        residueCanvas = key(r, "Keep residue", () -> app.partialCanvas(Partials.Mix.RESIDUE));
+        r = row(partialSheet);
+        key(r, "Back", () -> app.configureTool(false));
+        clearTrack = key(r, "Deselect", () -> {
+            if (app.processJob)
+                app.cancelRender();
+            else
+                app.whole();
+        });
+        recallTrack = key(r, "Recall tracks", app::recallPartials);
+
+        separationSheet = sheet();
+        r = row(separationSheet);
+        durationValue = counter(r);
+        durationSlider = separationSlider(r, "Ambience duration", 29, true);
+        sensitivityValue = counter(r);
+        sensitivitySlider = separationSlider(r, "Sensitivity", 100, false);
+        r = row(separationSheet);
+        previewOriginal = key(r, "Original", () -> app.previewSeparation(0), Key.CHOICE);
+        previewEvents = key(r, "Events", () -> app.previewSeparation(EventBed.EVENTS), Key.CHOICE);
+        previewBed = key(r, "Bed", () -> app.previewSeparation(EventBed.BED), Key.CHOICE);
+        r = row(separationSheet);
+        key(r, "Back", () -> app.navigate(Page.SIFT));
+        eventReview = key(r, "Review events", app::reviewEvents);
+        eventExport = key(r, "Export events", () -> {
+            app.setGroup(app.eventBed.items);
+            app.exportGroup();
+        });
+        bedExport = key(r, "Export bed", () -> app.exportItems(true));
+
+        reviewSheet = sheet();
+        r = row(reviewSheet);
+        groupA = key(r, "Learn group A", () -> app.learnExamples(0, true));
+        groupB = key(r, "Learn group B", () -> app.learnExamples(1, true));
+        key(r, "Back", () -> app.showReview(false));
+        r = row(reviewSheet);
+        for (int i = 0; i < HITS_PER_PAGE; i++) {
+            final int slot = i;
+            hitKeys[i] = key(r, "", () -> {
+                int at = app.reviewPage * HITS_PER_PAGE + slot;
+                if (at < app.group.size()) {
+                    Occurrences.Item h = app.group.get(at);
+                    h.included = !h.included;
+                    if (app.exactSearch != null) app.exactSearch.reviewVersion++;
+                    app.refresh();
+                }
+            }, Key.CHOICE);
+        }
+        r = row(reviewSheet);
+        hitPrev = key(r, "‹ Prev", () -> {
+            app.reviewPage = Math.max(0, app.reviewPage - 1);
+            app.refresh();
+        });
+        hitCounter = counter(r);
+        hitNext = key(r, "Next ›", () -> {
+            app.reviewPage++;
+            app.refresh();
+        });
+
+        about = new LinearLayout(context);
+        about.setOrientation(VERTICAL);
+        addView(about, new LayoutParams(-1, 0, 1));
+        LinearLayout credits = new LinearLayout(context);
+        credits.setOrientation(VERTICAL);
+        credits.setPadding(dp(12), dp(5), dp(12), dp(6));
+        credits.setBackgroundColor(0xffbdcba2);
+        about.addView(credits, new LayoutParams(-1, 0, 1));
+        LinearLayout header = new LinearLayout(context);
+        credits.addView(header, new LayoutParams(-1, 0, 1));
+        TextView title = aboutText("s3g SIFT", true, 23);
+        header.addView(title, new LayoutParams(0, -1, 1));
+        TextView version = aboutText(app.versionLabel(), false, 14);
+        version.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        header.addView(version, new LayoutParams(0, -1, 1));
+        View rule = new View(context);
+        rule.setBackgroundColor(0xff859470);
+        credits.addView(rule, new LayoutParams(-1, dp(1)));
+        aboutRow(credits, "AUDIO",
+            "Android AudioRecord / AudioTrack · 48 kHz PCM\nBuilt-in mic / linked stereo WAV");
+        aboutRow(credits, "ANALYSIS",
+            "Java short-time Fourier transform · wgpu / Vulkan spectrogram.");
+        aboutRow(credits, "MATCHING", "Spectral peaks, subsequence DTW, repeat templates and seeded NMF.");
+        aboutRow(credits, "PROCESS",
+            "Partial tracking, sine synthesis, spectral accumulation, convolution, phase-vocoder pitch and time.");
+        aboutRow(credits, "TYPE", "IBM Plex Mono by IBM Corp.\nSIL Open Font License 1.1");
+        aboutFooter = new LinearLayout(context);
+        LayoutParams aboutRail = new LayoutParams(-1, dp(42));
+        aboutRail.topMargin = dp(7);
+        about.addView(aboutFooter, aboutRail);
+        for (int i = 0; i < 3; i++)
+            addCell(aboutFooter, new Space(context), 5);
+        aboutBack = key(aboutFooter, "Back", () -> app.showAbout(false));
+
+        scrub = new SeekBar(context);
+        scrub.setContentDescription("Playback position");
+        scrub.setProgressTintList(ColorStateList.valueOf(LIGHT));
+        scrub.setThumbTintList(ColorStateList.valueOf(LIGHT));
+        scrub.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
+        scrub.setKeyProgressIncrement(Wave.RATE / 4);
+        addView(scrub);
+        bindScrub();
+        transport = new LinearLayout(context);
+        addView(transport);
+        play = key(transport, "Play", app::transportPlay, Key.PLAY);
+        pause = key(transport, "Pause", app::stopAudio, Key.PAUSE);
+        stop = key(transport, "Stop", app::transportStop, Key.STOP);
+        arm = key(transport, "Arm", app::arm, Key.ARM);
+        record = key(transport, "Record", app::record, Key.RECORD);
+        refresh();
+    }
+    private void bindScrub() {
+        scrub.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar bar) {
+                dragging = true;
+                resume = app.playing();
+                app.stopAudio();
+            }
+            public void onProgressChanged(SeekBar bar, int pos, boolean user) {
+                if (!user)
+                    return;
+                if (dragging)
+                    lcd.update(pos);
+                else {
+                    boolean playing = app.playing();
+                    app.stopAudio();
+                    app.seekTransport(pos);
+                    if (playing && pos < app.frames)
+                        app.transportPlay();
+                }
+            }
+            public void onStopTrackingTouch(SeekBar bar) {
+                int at = bar.getProgress();
+                dragging = false;
+                app.seekTransport(at);
+                if (resume && at < app.frames)
+                    app.transportPlay();
+            }
+        });
+    }
+    private LinearLayout sheet() {
+        LinearLayout page = new LinearLayout(getContext());
+        page.setOrientation(VERTICAL);
+        pages.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        return page;
+    }
+    private LinearLayout row(LinearLayout parent) {
+        LinearLayout r = new LinearLayout(getContext());
+        LayoutParams lp = new LayoutParams(-1, 0, 1);
+        if (parent.getChildCount() > 0)
+            lp.topMargin = dp(7);
+        parent.addView(r, lp);
+        return r;
+    }
+    private final class SliderRow {
+        final TextView label;
+        final SeekBar slider;
+        SliderRow(LinearLayout row, String name, int max, java.util.function.IntConsumer change) {
+            label = counter(row);
+            slider = new SeekBar(getContext());
+            slider.setContentDescription(name);
+            slider.setMax(max);
+            slider.setKeyProgressIncrement(1);
+            slider.setProgressTintList(ColorStateList.valueOf(LIGHT));
+            slider.setThumbTintList(ColorStateList.valueOf(FOCUS));
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onStartTrackingTouch(SeekBar bar) {}
+                public void onStopTrackingTouch(SeekBar bar) {}
+                public void onProgressChanged(SeekBar bar,int value,boolean user) {
+                    if (user) change.accept(value);
+                }
+            });
+            addCell(row,slider,5);
+        }
+        void show(String text,int value,boolean enabled) {
+            label.setText(text);
+            slider.setProgress(value);
+            slider.setEnabled(enabled);
+        }
+    }
+    private String cueLabel(int value) {
+        if (app.lens.mode != StereoLens.Mode.BALANCE) return value + "%";
+        int pan = (value-50)*2;
+        return pan == 0 ? "Center" : Math.abs(pan) + (pan < 0 ? "% L" : "% R");
+    }
+    private static String gainLabel(int db) { return db == -60 ? "Mute" : db + " dB"; }
+    private SeekBar separationSlider(LinearLayout row, String name, int max, boolean duration) {
+        SeekBar slider = new SeekBar(getContext());
+        slider.setContentDescription(name);
+        slider.setMax(max);
+        slider.setKeyProgressIncrement(1);
+        slider.setThumbTintList(ColorStateList.valueOf(LIGHT));
+        slider.setProgressTintList(ColorStateList.valueOf(LIGHT));
+        slider.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+            public void onProgressChanged(SeekBar s, int value, boolean user) {
+                if (!user)
+                    return;
+                if (duration)
+                    app.ambienceSeconds = value + 1;
+                else
+                    app.eventSensitivity = value;
+                app.refresh();
+            }
+        });
+        addCell(row, slider, 7);
+        return slider;
+    }
+    private void layerRow(LinearLayout page, int index) {
+        LinearLayout r = row(page);
+        for (int i = 0; i < LAYERS.length; i++) {
+            final int which = i;
+            layerKeys[index][i] = key(r, LAYERS[i], () -> app.layer(which), Key.CHOICE);
+        }
+    }
+    private Key learn(LinearLayout row, String name, int at) {
+        Key b = key(row, name, () -> app.assign(at));
+        b.setOnTouchListener((v, e) -> {
+            if (app.mic == null || !app.mic.recording())
+                return false;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    app.mark(at, true);
+                    v.setPressed(true);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    app.mark(at, false);
+                    v.setPressed(false);
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        return b;
+    }
+    private void addCell(LinearLayout row, View child, int gap) {
+        LayoutParams lp = new LayoutParams(0, -1, 1);
+        if (row.getChildCount() > 0)
+            lp.leftMargin = dp(gap);
+        row.addView(child, lp);
+    }
+    private TextView aboutText(String text, boolean heading, int maxSp) {
+        TextView v = new TextView(getContext());
+        v.setText(text);
+        v.setTypeface(heading ? app.medium : app.mono);
+        v.setTextColor(heading ? 0xff26301d : 0xff34432a);
+        v.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        v.setIncludeFontPadding(false);
+        v.setAutoSizeTextTypeUniformWithConfiguration(9, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
+        return v;
+    }
+    private void aboutRow(LinearLayout credits, String name, String text) {
+        LinearLayout row = new LinearLayout(getContext());
+        credits.addView(row, new LayoutParams(-1, 0, 1));
+        row.addView(aboutText(name, true, 12), new LayoutParams(0, -1, 1));
+        row.addView(aboutText(text, false, 14), new LayoutParams(0, -1, 4));
+    }
+    private TextView counter(LinearLayout row) {
+        TextView v = new TextView(getContext());
+        v.setTypeface(app.mono);
+        v.setGravity(Gravity.CENTER);
+        v.setTextColor(DIM);
+        v.setTextSize(12);
+        v.setSingleLine();
+        addCell(row, v, 5);
+        return v;
+    }
+    private Key key(LinearLayout row, String name, Runnable action) {
+        return key(row, name, action, Key.ACTION);
+    }
+    private Key key(LinearLayout row, String name, Runnable action, int kind) {
+        Key b = new Key(getContext(), kind);
+        b.setTypeface(app.medium);
+        b.setText(name);
+        b.setContentDescription(name);
+        b.setOnClickListener(v -> action.run());
+        addCell(row, b, kind == Key.TAB ? 1 : 5);
+        return b;
+    }
+    private int dp(float n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+    @Override
+    protected void onMeasure(int wSpec, int hSpec) {
+        int h = MeasureSpec.getSize(hSpec), w = MeasureSpec.getSize(wSpec);
+        if (h != lastHeight || w != lastWidth) {
+            lastHeight = h;
+            lastWidth = w;
+            float scale = Math.min(1, h / (float) dp(405));
+            int margin = Math.min(dp(18), Math.round(w * .034f));
+            setPadding(margin, Math.round(dp(7) * scale), margin, Math.round(dp(7) * scale));
+            tabs.getLayoutParams().height = Math.round(dp(43) * scale);
+            int rows = matchRow.getVisibility() == VISIBLE ? 4 : 3;
+            pages.getLayoutParams().height = Math.round(dp(42) * scale) * rows + (rows - 1) * dp(7);
+            aboutFooter.getLayoutParams().height = Math.round(dp(42) * scale);
+            ((LayoutParams) about.getLayoutParams()).topMargin = Math.round(dp(12) * scale);
+            LayoutParams card = (LayoutParams) lcd.getLayoutParams();
+            card.topMargin = Math.round(dp(12) * scale);
+            card.bottomMargin = Math.round(dp(13) * scale);
+            LayoutParams rail = (LayoutParams) scrub.getLayoutParams();
+            rail.topMargin = Math.round(dp(6) * scale);
+            rail.height = Math.round(dp(28) * scale);
+            transport.getLayoutParams().height = Math.round(dp(49) * scale);
+        }
+        super.onMeasure(wSpec, hSpec);
+    }
+    private void updateLibrary(boolean enabled) {
+        int total = app.savedTakes.length, pages = Math.max(1, (total + TAKES_PER_PAGE - 1) / TAKES_PER_PAGE);
+        app.takePage = Math.min(app.takePage, pages - 1);
+        for (int i = 0; i < TAKES_PER_PAGE; i++) {
+            int at = app.takePage * TAKES_PER_PAGE + i;
+            File take = at < total ? app.savedTakes[at] : null;
+            Key b = takeKeys[i];
+            b.setVisibility(take == null ? INVISIBLE : VISIBLE);
+            if (take != null) {
+                String kind = Takes.canvasKind(take);
+                b.caption((kind.isEmpty() ? "" : kind + " ") + app.library.name(take));
+                b.state(enabled, take.equals(app.take));
+            }
+        }
+        libraryKey.state(enabled && !app.closingCapture(), false);
+        openWav.state(enabled, false);
+        takePrev.state(enabled && app.takePage > 0, false);
+        takeNext.state(enabled && app.takePage + 1 < pages, false);
+        takeCounter.setText((app.takePage + 1) + " / " + pages);
+    }
+    private void updateReview(boolean enabled) {
+        int total = app.group.size(), pages = Math.max(1, (total + HITS_PER_PAGE - 1) / HITS_PER_PAGE);
+        app.reviewPage = Math.min(app.reviewPage, pages - 1);
+        for (int i = 0; i < HITS_PER_PAGE; i++) {
+            int at = app.reviewPage * HITS_PER_PAGE + i;
+            Key b = hitKeys[i];
+            b.setVisibility(at < total ? VISIBLE : INVISIBLE);
+            if (at < total) {
+                Occurrences.Item h = app.group.get(at);
+                b.caption((h.included ? "✓ " : "○ ") + (app.eventGroup() ? "Event " : h.seed ? "Example " : "Match ")
+                    + SiftActivity.time(h.start));
+                b.state(enabled, h.included);
+            }
+        }
+        hitPrev.state(enabled && app.reviewPage > 0, false);
+        hitNext.state(enabled && app.reviewPage + 1 < pages, false);
+        hitCounter.setText((app.reviewPage + 1) + " / " + pages);
+    }
+    void refresh() {
+        if (record == null)
+            return;
+        boolean configOpen = app.page == Page.SELECT && app.toolSettings;
+        boolean reviewOpen = app.reviewing && !app.group.isEmpty();
+        boolean separationOpen = app.separating && app.page == Page.SIFT && !reviewOpen;
+        boolean lensOpen = app.workPanel == SiftActivity.WorkPanel.LENS;
+        boolean peelOpen = app.workPanel == SiftActivity.WorkPanel.PEEL;
+        boolean specialized = lensOpen || peelOpen;
+        lensSheet.setVisibility(lensOpen ? VISIBLE : GONE);
+        peelSheet.setVisibility(peelOpen ? VISIBLE : GONE);
+        boolean adjust = !specialized && app.page == Page.SIFT && app.exactSearch != null && !reviewOpen && !separationOpen;
+        if (adjust != (matchRow.getVisibility() == VISIBLE)) {
+            matchRow.setVisibility(adjust ? VISIBLE : GONE);
+            lastHeight = -1;
+            requestLayout();
+        }
+        if (adjust) {
+            matchValue.setText("Similarity " + app.similarity + "%");
+            similarity.setProgress(app.similarity - Occurrences.MIN_SIMILARITY);
+            similarity.setEnabled(app.ready());
+        }
+        boolean aboutOpen = app.aboutOpen && app.page == Page.SETUP;
+        boolean aboutChanged = (about.getVisibility() == VISIBLE) != aboutOpen;
+        boolean restoreAboutFocus = aboutChanged && (aboutKey.hasFocus() || aboutBack.hasFocus());
+        lcd.setVisibility(aboutOpen ? GONE : VISIBLE);
+        pages.setVisibility(aboutOpen ? GONE : VISIBLE);
+        about.setVisibility(aboutOpen ? VISIBLE : GONE);
+        if (restoreAboutFocus)
+            (aboutOpen ? aboutBack : aboutKey).requestFocus();
+        for (Page p : Page.values()) {
+            boolean selected = app.page == p;
+            tabKeys[p.ordinal()].state(true, selected);
+            sheets[p.ordinal()].setVisibility(selected && !specialized && !reviewOpen && !configOpen && !separationOpen ? VISIBLE : GONE);
+        }
+        boolean partialOpen = configOpen && app.tool == SiftActivity.Tool.PARTIAL;
+        configSheet.setVisibility(configOpen && !partialOpen ? VISIBLE : GONE);
+        partialSheet.setVisibility(partialOpen ? VISIBLE : GONE);
+        separationSheet.setVisibility(separationOpen ? VISIBLE : GONE);
+        reviewSheet.setVisibility(reviewOpen ? VISIBLE : GONE);
+        boolean free = app.task.isEmpty(), idle = app.mic == null && free, has = app.frames > 0,
+                analyzed = app.result != null;
+        boolean selected = app.end > app.start, ready = app.ready(), source = app.selectedLayer == 0;
+        boolean rec = app.mic != null && app.mic.recording(), armed = app.mic != null && !rec;
+        boolean canPlay = idle && has, canSelect = idle && analyzed;
+        play.state(canPlay && !app.playing(), app.playing());
+        pause.state(canPlay && app.playing(), false);
+        stop.state(canPlay, false);
+        arm.caption(armed ? "Disarm" : "Arm");
+        record.caption(rec ? "Save" : "Record");
+        arm.state(free && !rec && !app.closingCapture(), armed);
+        record.state(free && !app.closingCapture(), rec);
+        scrub.setEnabled(canPlay);
+        if (!dragging) {
+            scrub.setMax(Math.max(1, app.frames));
+            scrub.setProgress(app.mic != null ? 0 : app.playFrame());
+        }
+        lcd.update(dragging ? scrub.getProgress() : app.playFrame());
+        boolean wand = app.tool == SiftActivity.Tool.WAND, brush = app.tool == SiftActivity.Tool.BRUSH;
+        if (lensOpen) {
+            boolean active = ready && app.channels == 2 && app.lens.mode != StereoLens.Mode.LEVEL;
+            for (StereoLens.Mode mode : StereoLens.Mode.values())
+                lensModes[mode.ordinal()].state(ready,mode == app.lens.mode);
+            lensLow.show("Min " + cueLabel(app.lens.low),app.lens.low,active);
+            lensHigh.show("Max " + cueLabel(app.lens.high),app.lens.high,active);
+            focusLens.state(active && selected,false);
+            return;
+        }
+        if (peelOpen) {
+            matchGain.show("Matches " + gainLabel(app.matchDb),app.matchDb+60,ready);
+            restGain.show("Remainder " + gainLabel(app.remainderDb),app.remainderDb+60,ready);
+            peelCutoff.show("Similarity " + app.similarity + "%",app.similarity-Occurrences.MIN_SIMILARITY,ready);
+            applyPeel.state(ready && app.exactSearch != null,false);
+            peelLens.state(ready && app.channels == 2,false);
+            return;
+        }
+        if (separationOpen) {
+            durationValue.setText("Ambience " + app.ambienceSeconds + " s");
+            sensitivityValue.setText("Sensitivity " + app.eventSensitivity);
+            durationSlider.setProgress(app.ambienceSeconds - 1);
+            sensitivitySlider.setProgress(app.eventSensitivity);
+            durationSlider.setEnabled(ready);
+            sensitivitySlider.setEnabled(ready);
+            boolean current = ready && app.eventSettingsReady();
+            boolean events = current && !app.eventBed.items.isEmpty();
+            previewOriginal.state(ready, source);
+            previewEvents.state(ready, current && app.selectedLayer == EventBed.EVENTS);
+            previewBed.state(ready, current && app.selectedLayer == EventBed.BED);
+            eventReview.state(events, false);
+            eventExport.state(events, false);
+            bedExport.state(current, false);
+            return;
+        }
+        if (partialOpen) {
+            replaceTrack.state(ready, !app.addPartials && !app.harmonicFamily);
+            family.state(ready,app.harmonicFamily);
+            tolerance.caption("±" + app.harmonicCents + " cents");
+            tolerance.state(ready && app.harmonicFamily,false);
+            addTrack.state(ready, app.addPartials);
+            bed.caption("Bed " + app.bedDb + " dB");
+            bed.state(ready, false);
+            foreground.state(ready && app.trackedSelection(), false);
+            toneCanvas.state(ready && app.trackedSelection(), false);
+            residueCanvas.state(ready && app.trackedSelection(), false);
+            clearTrack.caption(app.processJob ? "Cancel render" : "Deselect");
+            clearTrack.state(app.processJob || (ready && app.trackedSelection()), false);
+            recallTrack.state(ready && new File(app.working, Partials.FILE).isFile(), false);
+            return;
+        }
+        if (configOpen) {
+            blend.caption("Mode · " + app.blend().name());
+            blend.state(idle, false);
+            radius.caption(
+                wand ? "Tap reach " + app.wandReach + " dp" : "Radius · " + app.brushRadius + " dp");
+            radius.state(idle, false);
+            threshold.caption(
+                wand && app.wandAuto ? "Spread " + app.wandSpread + " dB" : "Floor " + app.floorDb + " dB");
+            threshold.state(idle, false);
+            minHz.caption("Low " + app.lowHz + " Hz");
+            maxHz.caption("High " + app.highHz + " Hz");
+            minHz.state(idle, false);
+            maxHz.state(idle, false);
+            gate.caption(wand ? (app.wandAuto ? "Level · auto" : "Level · fixed")
+                              : app.brushGate ? "Gate · on" : "Gate · off");
+            gate.state(idle, wand ? app.wandAuto : app.brushGate);
+            return;
+        }
+        if (reviewOpen) {
+            int checked = 0;
+            for (Occurrences.Item hit : app.group)
+                if (hit.included)
+                    checked++;
+            groupA.state(ready && checked >= 2, false);
+            groupB.state(ready && checked >= 2, false);
+            updateReview(ready);
+            return;
+        }
+        switch (app.page) {
+            case TAKES:
+                updateLibrary(idle);
+                break;
+            case SELECT:
+                for (SiftActivity.Tool t : SiftActivity.Tool.values())
+                    tools[t.ordinal()].state(canSelect, app.tool == t);
+                boolean partial = app.tool == SiftActivity.Tool.PARTIAL;
+                params.caption(partial ? "Tracks" : "Params");
+                params.state(idle && (wand || brush || partial), false);
+                selectLens.state(ready && app.channels == 2,app.lens.mode != StereoLens.Mode.LEVEL);
+                zoomIn.state(canSelect, false);
+                zoomOut.state(canSelect && app.field.zoomed(), false);
+                fit.state(canSelect && selected, false);
+                full.state(canSelect && app.field.zoomed(), false);
+                whole.state(idle && has, false);
+                previous.state(canSelect, false);
+                next.state(canSelect, false);
+                scene.caption(app.sceneMode ? "Scenes" : "Fragments");
+                scene.state(ready, app.sceneMode);
+                previous.caption(app.sceneMode ? "‹ Scene" : "‹ Frag");
+                next.caption(app.sceneMode ? "Scene ›" : "Frag ›");
+                similar.state(canSelect && app.selection == null && app.boundaries().length > 2, false);
+                break;
+            case EDIT:
+                newCanvas.state(ready && selected, false);
+                cut.state(ready && source && selected, false);
+                copy.state(cut.isEnabled(), false);
+                erase.state(cut.isEnabled(), false);
+                paste.state(ready && source && app.clipboard != null, false);
+                undo.state(ready && app.history.cursor > 0, false);
+                redo.state(ready && app.history.cursor + 1 < app.history.revisions.size(), false);
+                saveWork.state(ready, false);
+                editProcess.caption(app.processJob ? "Cancel render" : "Process");
+                editProcess.state(ready || app.processJob, false);
+                updateLayers(0, idle, has, analyzed);
+                break;
+            case SIFT:
+                siftLens.state(ready && app.channels == 2,app.lens.mode != StereoLens.Mode.LEVEL);
+                openPeel.state(ready && app.exactSearch != null,false);
+                separate.state(ready, false);
+                process.caption(app.processJob ? "Cancel render" : "Process");
+                process.state(ready || app.processJob, false);
+                find.state(ready && selected, false);
+                variations.state(ready && selected, false);
+                evolveA.state(ready && selected, false);
+                evolveB.state(ready && selected, false);
+                review.state(ready && !app.group.isEmpty(), false);
+                learnA.state(rec || ready && selected, rec && app.markOpen(0));
+                learnB.state(rec || ready && selected, rec && app.markOpen(2));
+                updateLayers(1, idle, has, analyzed);
+                break;
+            case EXPORT:
+                exportWhole.state(idle && has, false);
+                exportReview.state(ready && !app.group.isEmpty(), false);
+                groupExport.state(ready && !app.group.isEmpty(), false);
+                export.state(idle && has && (!app.busy() || source), false);
+                saveAs.state(export.isEnabled(), false);
+                updateLayers(2, idle, has, analyzed);
+                break;
+            case SETUP:
+                libraryFolder.state(idle && !app.closingCapture() && !app.sharingUsb() && !app.sharingWifi(), false);
+                wifiShare.caption(app.sharingWifi() ? "Wi-Fi details" : "Share over Wi-Fi");
+                wifiShare.state(app.sharingWifi() || idle && !app.closingCapture(),app.sharingWifi());
+                usbShare.caption(app.sharingUsb() ? "Stop USB share" : "Share over USB");
+                usbShare.state(app.sharingUsb() || (idle && !app.closingCapture()), app.sharingUsb());
+                for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values())
+                    overlaps[overlap.ordinal()].state(idle, app.displayOverlap == overlap);
+                input.caption(app.rawMic ? "Input · raw" : "Input · mic");
+                input.state(idle, app.rawMic);
+                listen.caption(app.autoListen && has
+                        ? "Listen auto +" + Math.round(20 * Math.log10(app.monitorGain())) + " dB"
+                        : app.autoListen ? "Listen · auto" : "Listen · unity");
+                listen.state(idle && has, app.autoListen);
+                for (int i = 0; i < FFT.length; i++)
+                    sizes[i].state(idle && (!has || ready), app.fftSize() == FFT[i]);
+                break;
+        }
+    }
+    private void updateLayers(int bank, boolean idle, boolean has, boolean analyzed) {
+        for (int i = 0; i < LAYERS.length; i++) {
+            boolean available = i < EventBed.EVENTS || app.eventBed != null;
+            layerKeys[bank][i].setVisibility(available ? VISIBLE : GONE);
+            layerKeys[bank][i].state(available && idle && has && (i == 0 || analyzed), app.selectedLayer == i);
+        }
+    }
+
+    boolean controller(KeyEvent e) {
+        int k = e.getKeyCode(), dir;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                dir = FOCUS_LEFT;
+                break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                dir = FOCUS_RIGHT;
+                break;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                dir = FOCUS_UP;
+                break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                dir = FOCUS_DOWN;
+                break;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_BUTTON_A:
+            case KeyEvent.KEYCODE_ENTER:
+                dir = 0;
+                break;
+            default:
+                return false;
+        }
+        View focused = findFocus();
+        if (focused == null || !focused.isShown() || !focused.isEnabled()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN)
+                tabKeys[app.page.ordinal()].requestFocusFromTouch();
+            return true;
+        }
+        if (dir == 0) {
+            focused.dispatchKeyEvent(new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(),
+                KeyEvent.KEYCODE_DPAD_CENTER, e.getRepeatCount(), e.getMetaState(), e.getDeviceId(),
+                e.getScanCode(), e.getFlags(), e.getSource()));
+        } else if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            if (!(focused instanceof SeekBar) || (dir != FOCUS_LEFT && dir != FOCUS_RIGHT)
+                || !focused.onKeyDown(k, e)) {
+                View next = FocusFinder.getInstance().findNextFocus(this, focused, dir);
+                if (next != null && next.isEnabled())
+                    next.requestFocusFromTouch();
+            }
+        }
+        return true;
+    }
+    /** One native focus/touch target draws its own underline, command face and independent focus ring. */
+    private final class Key extends Button {
+        static final int ACTION = 0, CHOICE = 1, TAB = 2, PLAY = 3, PAUSE = 4, STOP = 5, ARM = 6, RECORD = 7;
+        final int kind;
+        final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path triangle = new Path();
+        Key(Context c, int kind) {
+            super(c);
+            this.kind = kind;
+            setSingleLine();
+            setHorizontallyScrolling(false);
+            setAllCaps(true);
+            setEllipsize(android.text.TextUtils.TruncateAt.END);
+            setIncludeFontPadding(false);
+            setMinHeight(0);
+            setMinimumHeight(0);
+            setMinWidth(0);
+            setMinimumWidth(0);
+            setBackground(null);
+            setStateListAnimator(null);
+            setGravity(Gravity.CENTER);
+            setPadding(dp(3), 0, dp(3), 0);
+            setAutoSizeTextTypeUniformWithConfiguration(
+                10, kind >= PLAY ? 11 : 14, 1, TypedValue.COMPLEX_UNIT_SP);
+            setFocusable(true);
+            setDefaultFocusHighlightEnabled(false);
+            state(isEnabled(), isSelected());
+        }
+        void caption(String label) {
+            if (!label.contentEquals(getText())) {
+                setText(label);
+                setContentDescription(label);
+            }
+        }
+        void state(boolean enabled, boolean selected) {
+            if (isEnabled() != enabled) {
+                setEnabled(enabled);
+                setFocusable(enabled);
+            }
+            setSelected(selected);
+            int fg = enabled ? (selected ? LIGHT : LABEL) : 0xff868b77;
+            if (kind >= PLAY && (enabled || selected))
+                fg = kind == RECORD || kind == ARM ? 0xffffd9bf : 0xffe8eed8;
+            if (getCurrentTextColor() != fg)
+                setTextColor(fg);
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            int face = isSelected() ? ACTIVE : FACE;
+            if (kind >= PLAY) {
+                if (kind == PLAY)
+                    face = 0xff394a32;
+                else if (kind == RECORD)
+                    face = isSelected() ? 0xff96432e : 0xff5c3930;
+                else if (kind == ARM)
+                    face = isSelected() ? 0xff81623c : 0xff493e2d;
+                if (!isEnabled() && !isSelected())
+                    face = 0xff24271f;
+            }
+            if (isPressed())
+                face = 0xff5a6246;
+            ink.setStyle(Paint.Style.FILL);
+            ink.setColor(kind == TAB && !isPressed() ? 0xff191c16 : face);
+            c.drawRect(0, 0, w, h, ink);
+            if (kind == TAB || kind == CHOICE) {
+                ink.setColor(isSelected() ? LIGHT : LINE);
+                c.drawRect(0, h - dp(isSelected() ? 2 : 1), w, h, ink);
+            }
+            if (kind == ACTION || kind == CHOICE) {
+                ink.setColor(0xff3c4032);
+                c.drawRect(0, 0, w, dp(1), ink);
+            }
+            if (kind >= PLAY) {
+                float x = w / 2, y = h * .33f, r = Math.min(dp(7), h * .14f);
+                ink.setColor(getCurrentTextColor());
+                switch (kind) {
+                    case PLAY:
+                        triangle.rewind();
+                        triangle.moveTo(x - r * .7f, y - r);
+                        triangle.lineTo(x + r, y);
+                        triangle.lineTo(x - r * .7f, y + r);
+                        triangle.close();
+                        c.drawPath(triangle, ink);
+                        break;
+                    case PAUSE:
+                        c.drawRect(x - r, y - r, x - r * .25f, y + r, ink);
+                        c.drawRect(x + r * .25f, y - r, x + r, y + r, ink);
+                        break;
+                    case STOP:
+                        c.drawRect(x - r, y - r, x + r, y + r, ink);
+                        break;
+                    case ARM:
+                        ink.setStyle(Paint.Style.STROKE);
+                        ink.setStrokeWidth(dp(2));
+                        c.drawCircle(x, y, r, ink);
+                        ink.setStyle(Paint.Style.FILL);
+                        break;
+                    case RECORD:
+                        c.drawCircle(x, y, r, ink);
+                        break;
+                }
+                c.save();
+                c.translate(0, h * .20f);
+                super.onDraw(c);
+                c.restore();
+            } else
+                super.onDraw(c);
+            if (hasFocus()) {
+                float d = dp(1);
+                ink.setStyle(Paint.Style.STROKE);
+                ink.setStrokeWidth(2 * d);
+                ink.setColor(FOCUS);
+                c.drawRect(d, d, w - d, h - d - (kind == TAB ? dp(2) : 0), ink);
+                ink.setStyle(Paint.Style.FILL);
+            }
+        }
+    }
+}
