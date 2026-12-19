@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Cut, retune or attenuate a sound inside the working take. Compare edits with Undo and Redo, then save the revision you want to keep.">
+    <title>Edit and process a take · s3g SIFT manual</title>
+    <link rel="stylesheet" href="assets/manual.css">
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="index.html">s3g SIFT <span>manual</span></a>
+      <nav class="top-nav" aria-label="Manual chapters">
+        <a href="index.html">Start</a>
+        <a href="record.html">Record</a>
+        <a href="select.html">Select</a>
+        <a href="separate.html">Sift</a>
+        <a href="edit.html" aria-current="page">Edit</a>
+        <a href="arrange.html">Arrange</a>
+        <a href="files.html">Export &amp; files</a>
+        <a href="https://github.com/s3g/s3g-sift">GitHub</a>
+      </nav>
+    </header>
+    <div class="page-shell">
+      <main class="content" id="content">
+        <p class="eyebrow">Edit</p>
+        <h1>Edit and process a take</h1>
+
+        <p class="lead">Cut, retune or attenuate a sound inside the working take. Compare edits with Undo and Redo, then save the revision you want to keep.</p>
+
+        <h2 id="revisions">Clipboard, trim and edit history</h2>
+        <p>On <strong>Edit</strong>, choose <strong>Source</strong> and make a selection. <strong>Copy</strong> copies the selected audio. With <strong>Time</strong>, <strong>Cut</strong> closes the gap and <strong>Erase</strong> silences the range. With a spectral selection, <strong>Cut</strong> and <strong>Erase</strong> subtract the selected sound while preserving the timeline.</p>
+<p><strong>Paste</strong> opens a placement page at the playhead. Choose <strong>Original</strong> to recall the exact source time and frequency, or tap or drag on the spectrogram to set a new start time and frequency anchor. The outlined box shows the clip’s time and frequency bounds. <strong>Start</strong> and <strong>Shift</strong> accept precise millisecond and Hz values independently. <strong>Playhead</strong> sets just the time. A vertical move adds the same Hz offset to each frequency, preserving duration and stereo alignment. Components translated outside 0–24 kHz are filtered out. A spectral clip anchors near the middle of its selected band. A time clip uses its strongest sampled frequency band. Clipboards from older builds can still be placed with a 1 kHz reference. Copy again to enable <strong>Original</strong>. Choose <strong>Mix</strong> to layer the sound or <strong>Insert</strong> to move later material forward. Spectral clips default to Mix and time clips to Insert. <strong>Apply paste</strong> makes one undoable edit and keeps the clipboard for another placement. Mixing can clip at full scale.</p>
+<p><strong>Edit → Trim/Fade</strong> starts with the selected time span, or the whole take. Drag across the upper plot to choose a range, drag a vertical edge to refine it, or tap <strong>Start</strong> and <strong>End</strong> to enter milliseconds. <strong>Trim on</strong> keeps the range and removes the head and tail. <strong>Trim off</strong> applies fades inside the range and keeps the surrounding audio. Set <strong>Fade in</strong> and <strong>Fade out</strong> separately, or drag their upper handles inward. Zero disables that fade. <strong>Play</strong> auditions the range and <strong>Apply edges</strong> writes one undoable draft. Both stereo channels follow the same linear envelope.</p>
+<p>Audio edits and effects enter the same working take. The Edit LCD shows <strong>Draft</strong> or <strong>Saved</strong> and your position in its revision history. Use <strong>Undo</strong> and <strong>Redo</strong> to audition earlier and later edits. Applying a new edit after Undo starts a new branch and replaces the redo steps. The last saved audio remains available through <strong>Save work → Revert…</strong>. SIFT reopens the draft and its history when you return to the take.</p>
+<p><strong>Edit → Save work</strong> sets the current audio as the saved version. <strong>Keep undo and redo history</strong> is the default. <strong>Remove intermediate edit files</strong> keeps the saved audio and original recording, discards intermediate revisions and clears undo and redo. <strong>Revert…</strong> lets you bring the last save or original recording into the editor as an undoable change. <strong>Export WAV</strong> writes an independent file. <strong>New canvas</strong> copies a selection to a separate library item.</p>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/edit.webp"><img src="images/edit.webp" width="1240" height="1080" loading="lazy" alt="Edit page with Source, A, B and Rest above Cut, Copy, Paste, Erase and Trim/Fade."></a>
+          <figcaption>Select the source or a layer before choosing an edit. Undo, Redo and Save work belong to the current take.</figcaption>
+        </figure>
+        <h2 id="gain-brush">Paint gain in a small area</h2>
+        <p>Open <strong>Edit → Gain brush</strong> on a selection or zoomed passage. Draw on the spectrogram to attenuate the sound under each stroke. A spectral selection confines the treatment to its mask. <strong>Stroke dB</strong> sets attenuation for the next stroke. Separate time and frequency edge controls set the feather widths for that stroke. Overlapping strokes add their attenuation in dB. Compare <strong>Original</strong>, <strong>Edited</strong> and <strong>Removed</strong> with the transport or loop the passage. <strong>Undo stroke</strong> removes the last gesture. <strong>Apply brush</strong> creates one undoable audio revision.</p>
+<p>The detail FFT selector offers 512, 1024, 2048, 4096 and 8192 samples. Both the local brush render and its spectrogram use an eighth-window step. At 512 samples the window lasts 10.7 ms and the step is 1.33 ms, suited to a brief click. At 8192 the window lasts 170.7 ms and the step is 21.33 ms, suited to narrow sustained bands. For a movable fine-grid selection, use <strong>Select → Brush or Wand → Params → Take grid</strong>. Choose a detail FFT and draw or tap. The spectrogram and selection then use the same eighth-window step. Audition, Copy, Cut, Lift and ordinary masked WAV export use the stored fine grid. The take’s main analysis settings stay independent.</p>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/brush.webp"><img src="images/brush.webp" width="1240" height="1080" loading="lazy" alt="Gain brush controls showing Original, Edited, Removed and an FFT size of 512."></a>
+          <figcaption>Compare the edited sound with the removed signal before choosing Apply brush.</figcaption>
+        </figure>
+        <h2 id="tone">Adjust tone</h2>
+        <p><strong>Edit → Tone</strong> adjusts the working source. Select a time span or draw a spectral selection first, or leave the selection clear to edit the whole take. Choose a control, then drag sideways on the upper spectrogram, tap its small fader, or use the lower slider. Press <strong>Play</strong> to hear changes as you adjust. <strong>Bypass</strong> compares the original and edited sound. <strong>Apply tone</strong> creates one undoable edit. <strong>Back</strong> discards the preview.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Audio adjustment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Exposure</td>
+<td>Raises or lowers gain by up to 18 dB.</td>
+</tr>
+<tr>
+<td>Brightness</td>
+<td>Tilts the spectrum around 1 kHz, up to 3 dB per octave in either direction.</td>
+</tr>
+<tr>
+<td>Contrast</td>
+<td>Increases or decreases the level difference between FFT bins around a −36 dBFS pivot.</td>
+</tr>
+<tr>
+<td>Saturation</td>
+<td>Emphasizes or softens peaks and dips relative to the surrounding third-octave band.</td>
+</tr>
+</tbody>
+</table>
+<p>Stereo uses the same gain for both channels at each frequency. The visual preview uses the current display resolution. Applying rebuilds the spectrogram from the edited audio.</p>
+        <h2 id="stereo">Shape the stereo field</h2>
+        <p>On <strong>Edit</strong>, choose <strong>Source → Stereo</strong>. Clear the selection to spread a whole recording, select a time range to spread a passage, or draw a spectral selection to place just that sound. Try <strong>Custom three-band</strong> on a mono field recording with crossovers at 350 and 3500 Hz. Set low pan to 0 for centered traffic rumble, mid pan to −60 for a leftward shift, and high pan to +80 to move insect sounds towards the right.</p>
+<p><strong>Low left / high right</strong> spreads around a pivot. <strong>Alternating octaves</strong> switches sides each octave from a reference. <strong>Odd / even harmonics</strong> routes alternating multiples of a fundamental. <strong>Orbiting octaves</strong> moves adjacent octaves in opposite directions over the chosen cycle. <strong>Width</strong> scales the effect and <strong>Mirror left / right</strong> reverses it. Frequency boxes use the original acoustic Hz shown on the spectrogram, including on time-expanded WAVs. The orbit cycle follows the playback clock.</p>
+<p><strong>Original</strong> and <strong>Preview</strong> start at the same point. Press <strong>Preview</strong> again to hear parameter changes. <strong>Apply</strong> creates one undoable 24-bit stereo revision. On stereo recordings the tool redistributes the shared mid signal while retaining the existing side signal. The renderer limits the added width near full scale so folding the output to mono reproduces the original channel average sample for sample. Use <strong>Save work</strong> or <strong>Export → Whole take</strong> to keep the result.</p>
+        <h2 id="process">Process a sound</h2>
+        <p>On <strong>Edit</strong> or <strong>Sift</strong>, choose a layer and tap <strong>Process</strong>. The upper-screen window shows the layer, selection type and duration. Pick an effect, move a slider or tap its number to type an exact value, then choose <strong>Apply to take</strong>. The resulting interval is selected for playback. <strong>Cancel render</strong> on Edit or Sift discards an unfinished render.</p>
+<p>A spectral selection replaces the sound inside the mask and mixes the result back with the surrounding audio. Processing a learned layer also preserves the other layers in the source mix. Sample peaks above digital full scale clip. <strong>Select → Whole</strong> processes the whole active layer.</p>
+<ul>
+<li><strong>Resynth</strong> takes the strongest 1–64 local peaks and their neighboring bins from each spectral frame. Lower settings emphasize pitched components.</li>
+<li><strong>Convolve</strong> uses the beginning of the input as its impulse. Set <strong>Impulse</strong> from 1 to 2000 ms, or use <strong>Edit → Copy</strong> on a second sound and select <strong>Use clipboard impulse</strong>. Its decay mixes with the following audio and extends the take when necessary.</li>
+<li><strong>Expand</strong> stretches the selection by an integer factor from 1× to 8×. Following audio moves later. Sustained pitches keep their frequency, while percussive attacks can spread across time.</li>
+<li><strong>Transpose</strong> shifts the selection from −24 to +24 semitones at the same duration. Linked stereo shares a phase correction and resampling clock.</li>
+<li><strong>Accumulate</strong> sustains spectral energy until a louder sound takes over in that band. <strong>Half-life</strong> sets how long held bands take to fall by half in amplitude, from 50 to 3000 ms. <strong>Tail</strong> adds 0–30000 ms of ring-out after the selection. It defaults to 2000 ms. The tail plays over subsequent audio and extends the take only for the portion past its end. Set it to 0 for a length-preserving edit. <a href="https://www.composersdesktop.com/docs/html/cfocus.htm">CDP FOCUS ACCU</a></li>
+</ul>
+        <nav class="page-nav" aria-label="Chapter navigation"><a class="page-nav-link" href="separate.html"><span>Previous</span>Sift</a><a class="page-nav-link next" href="arrange.html"><span>Next</span>Arrange</a></nav>
+      </main>
+      <aside class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <a href="#revisions">Clipboard, trim and edit history</a>
+          <a href="#gain-brush">Paint gain in a small area</a>
+          <a href="#tone">Adjust tone</a>
+          <a href="#stereo">Shape the stereo field</a>
+          <a href="#process">Process a sound</a>
+      </aside>
+    </div>
+    <dialog class="media-lightbox" aria-label="Enlarged figure">
+      <form method="dialog"><button type="submit" autofocus>Close image</button></form>
+      <img alt="">
+    </dialog>
+    <script src="assets/lightbox.js"></script>
+    <footer class="manual-footer"><a href="index.html">s3g SIFT manual</a> · <a href="https://github.com/s3g/s3g-sift">Source on GitHub</a></footer>
+  </body>
+</html>

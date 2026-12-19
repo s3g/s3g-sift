@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="A field recorder and spectral editor for the AYN Thor. Record or import a take, trace a sound in the spectrogram, then listen to it on its own or place it in an arrangement.">
+    <title>s3g SIFT manual</title>
+    <link rel="stylesheet" href="assets/manual.css">
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="index.html">s3g SIFT <span>manual</span></a>
+      <nav class="top-nav" aria-label="Manual chapters">
+        <a href="index.html" aria-current="page">Start</a>
+        <a href="record.html">Record</a>
+        <a href="select.html">Select</a>
+        <a href="separate.html">Sift</a>
+        <a href="edit.html">Edit</a>
+        <a href="arrange.html">Arrange</a>
+        <a href="files.html">Export &amp; files</a>
+        <a href="https://github.com/s3g/s3g-sift">GitHub</a>
+      </nav>
+    </header>
+    <div class="page-shell">
+      <main class="content" id="content">
+        <p class="eyebrow">AYN Thor · Field recorder</p>
+        <h1 class="home-title">s3g SIFT</h1>
+        <hr class="home-title-rule">
+        <p class="lead">A field recorder and spectral editor for the AYN Thor. Record or import a take, trace a sound in the spectrogram, then listen to it on its own or place it in an arrangement.</p>
+        <div class="screen-pair">
+<figure>
+          <a class="figure-link" data-lightbox href="images/selection.webp"><img src="images/selection.webp" width="1920" height="1080" loading="lazy" alt="Spectrogram of a field study with a selected rising tone."></a>
+          <figcaption>The upper display shows time, frequency and the selection.</figcaption>
+        </figure>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/select.webp"><img src="images/select.webp" width="1240" height="1080" loading="lazy" alt="Select page on the lower Thor screen."></a>
+          <figcaption>The lower display holds the tools and transport.</figcaption>
+        </figure>
+</div>
+        <h2 id="first-take">Make your first take</h2>
+        <ol>
+<li>Tap <strong>Arm</strong> for up to two seconds of pre-roll, then press <strong>Start</strong> or tap <strong>Record</strong>. Allow microphone access when Android asks.</li>
+<li>Hold <strong>L1 / Learn A</strong> while the sound you want is clear. Hold <strong>R1 / Learn B</strong> over a contrasting sound. Press <strong>Start / Save</strong> to finish the take.</li>
+<li>On <strong>Select</strong>, choose <strong>Box</strong> and draw around the sound on the upper display. Press <strong>Play</strong> to hear it. Go to <strong>Sift → Learn A</strong> to use that outline as the example.</li>
+<li>Tap <strong>Select → Whole</strong>, then <strong>Sift → A → Play</strong> to hear the estimate across the take. Choose <strong>Source</strong> to compare. Use <strong>Export → Export WAV</strong> to write the chosen layer. <a href="files.html#export">Choose an export destination</a>.</li>
+</ol>
+        <h2 id="chapters">Manual chapters</h2>
+        <dl class="section-links">
+<div><dt><a href="record.html">Record</a></dt><dd>Record, import stereo WAVs and reopen takes.</dd></div>
+<div><dt><a href="select.html">Select</a></dt><dd>Draw masks, follow partials and set FFT resolution.</dd></div>
+<div><dt><a href="separate.html">Sift</a></dt><dd>Learn examples, review matches, separate events and ambience.</dd></div>
+<div><dt><a href="edit.html">Edit</a></dt><dd>Place clipboard audio, paint gain, apply effects and edit stereo width.</dd></div>
+<div><dt><a href="arrange.html">Arrange</a></dt><dd>Move and group clips, loop a mix and render it.</dd></div>
+<div><dt><a href="files.html">Export &amp; files</a></dt><dd>Choose an export, link storage and transfer files.</dd></div>
+</dl>
+        <h2 id="install">Install and check the version</h2>
+        <p>This manual covers <strong>0.16.0-poc</strong>. The Android build produces <code>s3g-sift.apk</code> for the arm64 Thor. Follow the <a href="https://github.com/s3g/s3g-sift#build-and-verify">build instructions</a> to make the APK. Open <strong>Setup → About</strong> to check the installed version.</p>
+        <nav class="page-nav" aria-label="Chapter navigation"><a class="page-nav-link next" href="record.html"><span>Next</span>Record</a></nav>
+      </main>
+      <aside class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <a href="#first-take">Make your first take</a>
+          <a href="#chapters">Manual chapters</a>
+          <a href="#install">Install and check the version</a>
+      </aside>
+    </div>
+    <dialog class="media-lightbox" aria-label="Enlarged figure">
+      <form method="dialog"><button type="submit" autofocus>Close image</button></form>
+      <img alt="">
+    </dialog>
+    <script src="assets/lightbox.js"></script>
+    <footer class="manual-footer"><a href="index.html">s3g SIFT manual</a> · <a href="https://github.com/s3g/s3g-sift">Source on GitHub</a></footer>
+  </body>
+</html>

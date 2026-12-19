@@ -2,6 +2,8 @@
 
 SIFT is a field recorder and sample instrument. Record the built-in microphone, mark examples by ear, and audition two estimated layers and the remaining sound. The original and every layer share the same timeline. Analysis runs on the handheld.
 
+[Illustrated manual](https://s3g.github.io/s3g-sift/) · [Manual source](docs/index.html)
+
 ## First take
 
 1. Tap **Record** or press **Start**. Allow microphone access when Android asks. For two seconds of optional pre-roll, tap **Arm** first, then **Record** when you hear something. **Disarm** discards the rolling buffer.

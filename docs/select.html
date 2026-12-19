@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Time runs from left to right and frequency increases from bottom to top. Choose a tool for the shape of the sound you hear.">
+    <title>Select sounds in the spectrum · s3g SIFT manual</title>
+    <link rel="stylesheet" href="assets/manual.css">
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="index.html">s3g SIFT <span>manual</span></a>
+      <nav class="top-nav" aria-label="Manual chapters">
+        <a href="index.html">Start</a>
+        <a href="record.html">Record</a>
+        <a href="select.html" aria-current="page">Select</a>
+        <a href="separate.html">Sift</a>
+        <a href="edit.html">Edit</a>
+        <a href="arrange.html">Arrange</a>
+        <a href="files.html">Export &amp; files</a>
+        <a href="https://github.com/s3g/s3g-sift">GitHub</a>
+      </nav>
+    </header>
+    <div class="page-shell">
+      <main class="content" id="content">
+        <p class="eyebrow">Select</p>
+        <h1>Select sounds in the spectrum</h1>
+
+        <p class="lead">Time runs from left to right and frequency increases from bottom to top. Choose a tool for the shape of the sound you hear.</p>
+
+        <h2 id="outline">Draw and audition an outline</h2>
+        <p>On <strong>Select</strong>, choose <strong>Time</strong> for a full-band excerpt, <strong>Box</strong> for a rectangle or <strong>Lasso</strong> for a freehand outline. Drag on the upper display. Press <strong>Play</strong> to hear the selection and <strong>Whole</strong> to return to the full take. A spectral selection uses the Source layer when you draw it.</p>
+<p>Pinch to zoom time and frequency together. Slide two fingers to pan. <strong>Fit selection</strong> fills the view with the current outline and <strong>Full view</strong> restores the whole take. The outline stays anchored to its original time and frequency.</p>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/select.webp"><img src="images/select.webp" width="1240" height="1080" loading="lazy" alt="Select page with Time, Box, Lasso, Brush, Wand and Partial across the first row."></a>
+          <figcaption>Choose the selection shape on the first row. The second row controls zoom and the stereo lens.</figcaption>
+        </figure>
+        <h2 id="brush-wand">Brush and Wand</h2>
+        <p>On <strong>Select</strong>, choose <strong>Brush</strong> or <strong>Wand</strong>, then <strong>Params</strong>. Brush starts in <strong>Add</strong> mode with a 16 dp radius. Paint several strokes to include separate sounds, or use <strong>Subtract</strong> to carve holes. The optional level gate limits strokes to bins above the amplitude floor.</p>
+<p>Wand starts in <strong>New</strong> mode with <strong>Level · Auto</strong>. Tap near a sound. <strong>Tap reach</strong> (14 dp by default) controls how far Wand can look for a starting cell on the screen. Set it to zero for an exact tap. Auto favors strong nearby cells and grows a connected selection down to <strong>Spread</strong> dB below the starting level. The default spread is 12 dB. Reduce it for a tighter outline or increase it to follow quieter tails. Auto can pick up signals down to −90 dBFS. <strong>Level · Fixed</strong> uses an absolute floor (initially −48 dBFS) and picks the nearest cell within reach that meets it. The LCD reports the starting level and floor after a pick. A fixed-level miss reports the nearby peak so you can set the floor by ear and level. Both modes respect the visible time and frequency range and your Low/High frequency limits. The resulting selection can be auditioned, learned, matched, edited, extracted, or exported.</p>
+        <h2 id="partials">Track a tonal partial</h2>
+        <p>Choose <strong>Select → Partial</strong>, then tap a narrow line in the upper spectrogram. Try one harmonic of a passing engine, a whistle, or a sustained insect tone. A mint line shows the estimated pitch. The tracker follows the ridge forward and backward within the visible time and frequency range. Zoom first to work on one phrase. Where tones cross or disappear into noise, check the line by eye and ear. This workflow draws on <a href="https://www.klingbeil.com/spear/">SPEAR’s sinusoidal partial editor</a>.</p>
+<p><strong>Tracks → Add / remove</strong> lets you tap more harmonics or tap a selected line to drop it. <strong>Replace</strong> starts a fresh selection on the next tap. <strong>Play</strong> auditions the original audio through a narrow spectral mask around the lines. You can use that selection with Learn, Find All, Edit, or Transpose.</p>
+<ul>
+<li><strong>Keep tones</strong> replaces the selected interval with synthesized sinusoids. Stereo shares the pitch trajectory and measures level and phase independently in each channel.</li>
+<li><strong>Keep residue</strong> subtracts those sinusoids from the same interval. The tones and residue from the same revision sum at unity to the source excerpt.</li>
+<li><strong>Foreground</strong> keeps the tracked tones at unity and lowers the surrounding sound. Open <strong>Bed</strong> and use the slider or enter a level from −24 to 0 dB. The default is −12 dB. At 0 dB the mix reproduces the original excerpt.</li>
+<li>To compare treatments, apply one, tap <strong>Edit → Undo</strong>, then use <strong>Select → Partial → Tracks → Recall tracks</strong>. New treatments enter the same working take. For a separate library item, use <strong>Edit → New canvas</strong> on the result.</li>
+</ul>
+<p>For a machine with a pitched fundamental, choose <strong>Select → Partial → Tracks → Family</strong>, go <strong>Back</strong>, and tap its lowest visible ridge. SIFT follows the measured fundamental through the visible time range and looks for peaks near its integer multiples through the 16th harmonic. In <strong>Tracks</strong>, adjust the tolerance in cents to refit the family. Existing partial audition, foreground, residue, selection export and recall work with the resulting tracks.</p>
+        <h2 id="stereo-lens">Use the stereo lens</h2>
+        <p><strong>Select → Stereo lens</strong> or <strong>Sift → Stereo lens</strong> opens the color and range controls on a linked stereo take. <strong>Balance</strong> runs from cyan on the left to pink on the right, with equal channel power at center. <strong>Coherence</strong> runs from slate to lime and measures local agreement in five neighboring FFT bins. Polarity-inverted copies can be highly coherent. The min and max controls dim cells outside the range. <strong>Level</strong> restores the ordinary spectrum.</p>
+<p>Draw a time range, box or lasso. On Source, the active range filters selection audition and WAV export. <strong>Focus selection</strong> turns the audible cells inside the outline and range into a regular editable FFT-cell selection. <strong>Find all</strong> continues to score occurrences by sound. The lens filters the bins within those occurrences, so an occurrence on the opposite side can yield a quiet or silent clip.</p>
+        <h2 id="resolution">Set FFT resolution</h2>
+        <p>In <strong>Setup</strong>, FFT size sets the analysis window. At 48 kHz, <strong>2,048</strong> gives 23.4 Hz bin spacing over a 43 ms window, <strong>4,096</strong> gives 11.7 Hz over 85 ms, and <strong>8,192</strong> gives 5.9 Hz over 171 ms. A longer window helps trace close, steady pitches and spreads short transients across more time. The FFT size is saved with the take and used by the spectrum, masked audition and editing, Find All, Learn A/B, and masked WAV export. New takes use the most recently chosen size.</p>
+<p>The <strong>Overlap</strong> buttons set how far the display advances between measurements. At 8,192 points, <strong>50%</strong> gives a new column every 85.3 ms, <strong>75%</strong> every 42.7 ms, and <strong>87.5%</strong> every 21.3 ms. The default is <strong>87.5%</strong>. Select a lower overlap for faster redraws on long takes. The upper screen starts with the saved overview. On the THOR, wgpu then maps the linked-channel FFT magnitudes to the physical plot pixels through Vulkan. Zoom reuses cached time tiles with all native frequency bins. Wide views preserve local peaks, and close views interpolate between measured bins and hops. The Canvas path handles unavailable Vulkan surfaces. Setup shows bin spacing and time per step. Overlap is a display preference shared across takes. Ordinary selections and matching use a half-window hop. The <a href="edit.html#gain-brush">detail brush and fine selection grid</a> use an eighth-window hop.</p>
+        <nav class="page-nav" aria-label="Chapter navigation"><a class="page-nav-link" href="record.html"><span>Previous</span>Record</a><a class="page-nav-link next" href="separate.html"><span>Next</span>Sift</a></nav>
+      </main>
+      <aside class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <a href="#outline">Draw and audition an outline</a>
+          <a href="#brush-wand">Brush and Wand</a>
+          <a href="#partials">Track a tonal partial</a>
+          <a href="#stereo-lens">Use the stereo lens</a>
+          <a href="#resolution">Set FFT resolution</a>
+      </aside>
+    </div>
+    <dialog class="media-lightbox" aria-label="Enlarged figure">
+      <form method="dialog"><button type="submit" autofocus>Close image</button></form>
+      <img alt="">
+    </dialog>
+    <script src="assets/lightbox.js"></script>
+    <footer class="manual-footer"><a href="index.html">s3g SIFT manual</a> · <a href="https://github.com/s3g/s3g-sift">Source on GitHub</a></footer>
+  </body>
+</html>

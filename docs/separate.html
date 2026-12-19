@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Choose an example, listen for it elsewhere in the take, and decide which occurrences belong together. Keep the source and the estimated layers aligned for comparison.">
+    <title>Find matches and separate layers · s3g SIFT manual</title>
+    <link rel="stylesheet" href="assets/manual.css">
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="index.html">s3g SIFT <span>manual</span></a>
+      <nav class="top-nav" aria-label="Manual chapters">
+        <a href="index.html">Start</a>
+        <a href="record.html">Record</a>
+        <a href="select.html">Select</a>
+        <a href="separate.html" aria-current="page">Sift</a>
+        <a href="edit.html">Edit</a>
+        <a href="arrange.html">Arrange</a>
+        <a href="files.html">Export &amp; files</a>
+        <a href="https://github.com/s3g/s3g-sift">GitHub</a>
+      </nav>
+    </header>
+    <div class="page-shell">
+      <main class="content" id="content">
+        <p class="eyebrow">Sift</p>
+        <h1>Find matches and separate layers</h1>
+
+        <p class="lead">Choose an example, listen for it elsewhere in the take, and decide which occurrences belong together. Keep the source and the estimated layers aligned for comparison.</p>
+
+        <h2 id="examples">Learn A and B</h2>
+        <p>Mark examples with <strong>L1 / Learn A</strong> and <strong>R1 / Learn B</strong> during recording, or draw a box or lasso on <strong>Select</strong> after recording. Open <strong>Sift</strong> and tap <strong>Learn A</strong> or <strong>Learn B</strong>. Select <strong>Whole</strong>, then switch between <strong>Source</strong>, <strong>A</strong>, <strong>B</strong> and <strong>Rest</strong> to judge the result.</p>
+<p>The separator learns spectral profiles from two examples. For a box or lasso it measures only the enclosed time-frequency bins, retaining local spectra along the trace so a moving sound can match at different points in its trajectory. An ordinary time mark for B can include the underlying A sound, which SIFT estimates before fitting both examples. Unassigned energy goes to <strong>Rest</strong>. Each of the three aligned PCM layers can be exported separately. Summing them at unity reconstructs the original samples. Overlapping sources with similar spectra can bleed across layers. A, B and Rest are listening estimates the performer can refine. The sound names in the example are supplied by the listener.</p>
+        <h2 id="matches">Find and review a group</h2>
+        <ol>
+<li>Select one occurrence, then open <strong>Sift → Find All</strong>. SIFT shows the example in white and estimated recurrences in amber across the take. With Time, Box or Lasso active, tap an amber item, then Play to audition it.</li>
+<li>Move <strong>Similarity</strong> on the Sift page to adjust the minimum score (40–100%, starting at 64%). The amber overlay updates from the cached search. The white example stays in the group. Open <strong>Review</strong> to include or exclude individual items. The example starts checked. The search compares spectral peaks along the example at its original frequencies and duration. Pitch-shifted, stretched, or heavily masked recurrences can be missed. On older takes the first search builds an index.</li>
+<li>On <strong>Export</strong>, choose Source, A, B, or Rest, tap <strong>Export Group</strong>, enter the <strong>Project folder</strong> and <strong>Item group prefix</strong>, then <strong>Export</strong>. For project <code>Meadow</code> and prefix <code>Cricket</code>, SIFT writes <code>Documents/s3g SIFT/Projects/Meadow/Cricket-001.wav</code>, <code>Cricket-002.wav</code>, and so on in time order. Another export with the same project and prefix continues the numbering. Spectral items export only the material inside each matched outline. Time selections export full-band clips. Project WAVs are visible to Android’s Files app. <a href="https://developer.android.com/training/data-storage/shared/documents-files">Android shared documents</a></li>
+</ol>
+<div class="screen-pair">
+<figure>
+          <a class="figure-link" data-lightbox href="images/matches.webp"><img src="images/matches.webp" width="1920" height="1080" loading="lazy" alt="Upper spectrum with a white example and two amber matches across the timeline."></a>
+          <figcaption>The white outline is the example. Amber outlines mark accepted matches.</figcaption>
+        </figure>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/find.webp"><img src="images/find.webp" width="1240" height="1080" loading="lazy" alt="Sift page reporting three items and a similarity setting of 64 percent."></a>
+          <figcaption>Adjust Similarity, then open Review to decide which items to keep.</figcaption>
+        </figure>
+</div>
+        <h2 id="peel">Mix matches and remainder</h2>
+        <p>After <strong>Sift → Find all</strong>, tap <strong>Spectral peel</strong> and press <strong>Play</strong> to hear the whole timeline. Move <strong>Matches</strong> and <strong>Remainder</strong> independently from mute to unity. Move <strong>Similarity</strong> as the take plays, or open <strong>Stereo lens</strong> and use <strong>Back</strong> to return to the running mix. The seed and checked matches contribute to Matches. All other energy feeds Remainder. With both gains at 0 dB the two components reconstruct the source. <strong>Apply mix</strong> creates one undoable edit in the working take. Use <strong>Edit → Save work</strong> or <strong>Export → Whole take → Export WAV</strong> for the mix.</p>
+        <h2 id="events">Separate events from ambience</h2>
+        <p>Open <strong>Sift → Separate</strong> on the lower screen. Set <strong>Ambience</strong> (1–30 seconds) and <strong>Sensitivity</strong> (0–100), then tap <strong>Events</strong> or <strong>Bed</strong> to render the split and listen. <strong>Original</strong>, <strong>Events</strong>, and <strong>Bed</strong> switch at the playhead. The first render starts with six seconds and sensitivity 50. After moving a slider, tap Events or Bed to apply the change. A longer ambience window can retain longer events, and higher sensitivity sends quieter spectral changes into Events.</p>
+<p>The upper spectrum marks event energy in amber and shows detected time ranges along the bottom. Tap a range with the Time tool to select it for playback. <strong>Review events</strong> lets you include or exclude ranges. <strong>Export events</strong> writes the checked excerpts from the Events stem, even while listening to Bed. <strong>Export bed</strong> writes the whole aligned Bed. Both use <strong>Documents/s3g SIFT/Projects/Project/Prefix-001.wav</strong> numbering. For a full-length Events WAV, choose <strong>Export → Events → Whole take → Export WAV</strong>.</p>
+<p>The separator estimates a rolling 30th-percentile background level for each FFT bin, then uses the local level excess to form a soft event mask. Both stereo channels use that mask and retain their own phase. Events and Bed sum back to the working recording sample for sample. The split reopens with its edit revision. A steady chorus and a sustained machine can share a bed. Use Learn A/B when you have examples of the particular sources you want.</p>
+        <h2 id="learn">Learn an environmental sound</h2>
+        <ul>
+<li><strong>Find All → Review → Learn group A/B</strong> uses the checked occurrences, including the example if checked. Keep at least two. SIFT measures corresponding points in each accepted outline, takes a median across repetitions and fits the recurring spectra across the whole take. For insects under an aircraft, start with exposed chirps at different distances from the flyover. A sound present in every example can also enter the learned layer. Listen to the layer and <strong>Rest</strong>. <a href="https://users.cs.northwestern.edu/~zra446/repet.html">User-guided repetition extraction</a></li>
+<li><strong>Evolve A</strong> and <strong>Evolve B</strong> learn several spectral templates from one changing example using seeded nonnegative matrix factorization (NMF). Draw around the rise and fall of an engine or a call with several pitches. SIFT fits a varying combination of the templates to each frame. Ordinary <strong>Learn A/B</strong> replaces that slot with its original profile method. Learned dictionaries reopen with the take and carry through edits and FFT changes. <a href="https://learn.flucoma.org/reference/bufnmf/">Seeded NMF overview</a></li>
+<li><strong>Variations</strong> runs subsequence dynamic time warping on the spectral peaks inside a selection. The amber outlines follow local differences in timing, and group export uses each occurrence’s own duration. The search follows the example’s frequencies. Very short examples use <strong>Find All</strong> matching. <a href="https://www.audiolabs-erlangen.de/resources/MIR/FMP/C7/C7S2_SubsequenceDTW.html">Subsequence DTW</a></li>
+<li>On <strong>Select</strong>, tap <strong>Fragments</strong> to switch to <strong>Scenes</strong>. The arrows step through coarse changes in spectral texture and select each scene for playback or export. Tap <strong>Scenes</strong> to return to individual fragments. A uniform recording can have a single scene. <a href="https://www.audiolabs-erlangen.de/resources/MIR/FMP/C4/C4S4_NoveltySegmentation.html">Novelty-based segmentation</a></li>
+</ul>
+<p>These algorithms use SIFT’s own Java FFT, spectral index, masks, and overlap-add renderer. The published methods above are references for the algorithms.</p>
+        <nav class="page-nav" aria-label="Chapter navigation"><a class="page-nav-link" href="select.html"><span>Previous</span>Select</a><a class="page-nav-link next" href="edit.html"><span>Next</span>Edit</a></nav>
+      </main>
+      <aside class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <a href="#examples">Learn A and B</a>
+          <a href="#matches">Find and review a group</a>
+          <a href="#peel">Mix matches and remainder</a>
+          <a href="#events">Separate events from ambience</a>
+          <a href="#learn">Learn an environmental sound</a>
+      </aside>
+    </div>
+    <dialog class="media-lightbox" aria-label="Enlarged figure">
+      <form method="dialog"><button type="submit" autofocus>Close image</button></form>
+      <img alt="">
+    </dialog>
+    <script src="assets/lightbox.js"></script>
+    <footer class="manual-footer"><a href="index.html">s3g SIFT manual</a> · <a href="https://github.com/s3g/s3g-sift">Source on GitHub</a></footer>
+  </body>
+</html>

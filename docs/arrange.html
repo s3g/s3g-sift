@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Build a mix of independently placed sounds over the original bed. Each placement has a start time, pitch and gain.">
+    <title>Arrange spectral clips · s3g SIFT manual</title>
+    <link rel="stylesheet" href="assets/manual.css">
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="index.html">s3g SIFT <span>manual</span></a>
+      <nav class="top-nav" aria-label="Manual chapters">
+        <a href="index.html">Start</a>
+        <a href="record.html">Record</a>
+        <a href="select.html">Select</a>
+        <a href="separate.html">Sift</a>
+        <a href="edit.html">Edit</a>
+        <a href="arrange.html" aria-current="page">Arrange</a>
+        <a href="files.html">Export &amp; files</a>
+        <a href="https://github.com/s3g/s3g-sift">GitHub</a>
+      </nav>
+    </header>
+    <div class="page-shell">
+      <main class="content" id="content">
+        <p class="eyebrow">Arrange</p>
+        <h1>Arrange spectral clips</h1>
+
+        <p class="lead">Build a mix of independently placed sounds over the original bed. Each placement has a start time, pitch and gain.</p>
+
+        <h2 id="place">Lift and duplicate</h2>
+        <p>Draw a selection on <strong>Select</strong>, then open <strong>Arrange</strong>. <strong>Lift</strong> places the selected sound at its source position and subtracts it from the bed. Moving the clip reveals the remaining bed. <strong>Duplicate</strong> leaves the full source playing. <strong>Copy clip</strong> makes a second independently movable placement of the selected clip. The source recording stays intact. The LCD shows the selected clip number, start, pitch offset and gain.</p>
+<div class="screen-pair">
+<figure>
+          <a class="figure-link" data-lightbox href="images/placements.webp"><img src="images/placements.webp" width="1920" height="1080" loading="lazy" alt="Two outlined placements on the upper spectrum at different start times."></a>
+          <figcaption>A lifted sound and its copy occupy separate positions in the upper plot.</figcaption>
+        </figure>
+<figure class="capture-figure">
+          <a class="figure-link" data-lightbox href="images/arrange.webp"><img src="images/arrange.webp" width="1240" height="1080" loading="lazy" alt="Arrange page with clip 2 of 2 selected, alongside Start, Pitch, Gain and Export mix controls."></a>
+          <figcaption>The lower display identifies the selected clip. Use Start to enter its exact position.</figcaption>
+        </figure>
+</div>
+        <h2 id="position">Set time, pitch and gain</h2>
+        <p>Drag an outlined clip horizontally or vertically on the upper screen. <strong>Start</strong>, <strong>Pitch</strong> and <strong>Gain</strong> offer exact values. Pitch selects constant frequency translation in Hz or duration-preserving transposition in semitones. <strong>Feather</strong> changes the selected clip’s edges or sets time and frequency widths for the next extraction. Pinch to zoom. For overlapping outlines use <strong>‹ Clip / Clip ›</strong>. Use <strong>Play</strong> for the mix, <strong>Solo</strong> for the selected clip, or <strong>Loop</strong> to repeat. Drag horizontally on an empty part of the plot to set the mix loop. The initial loop follows the selection. Shifted clips are prepared on first audition. <strong>Export mix</strong> writes the full stereo or mono 24-bit mix to the usual named project folder.</p>
+        <h2 id="group">Group matches and events</h2>
+        <p><strong>Sift → Find all → Review → Send to Arrange</strong> lifts the checked occurrences at their original times and puts them in one group. <strong>Group</strong> adjusts spacing around the first member or changes level and pitch for the group. Individual placements remain editable. Events sent from event review use the isolated Events audio.</p>
+        <h2 id="recall">Recall an arrangement</h2>
+        <p>Placements save automatically with the current audio revision. Returning to that revision restores its arrangement. Arrange Undo and Redo cover clip changes during the session. Removing intermediate audio revisions also removes the arrangements attached to those revisions.</p>
+        <nav class="page-nav" aria-label="Chapter navigation"><a class="page-nav-link" href="edit.html"><span>Previous</span>Edit</a><a class="page-nav-link next" href="files.html"><span>Next</span>Export &amp; files</a></nav>
+      </main>
+      <aside class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <a href="#place">Lift and duplicate</a>
+          <a href="#position">Set time, pitch and gain</a>
+          <a href="#group">Group matches and events</a>
+          <a href="#recall">Recall an arrangement</a>
+      </aside>
+    </div>
+    <dialog class="media-lightbox" aria-label="Enlarged figure">
+      <form method="dialog"><button type="submit" autofocus>Close image</button></form>
+      <img alt="">
+    </dialog>
+    <script src="assets/lightbox.js"></script>
+    <footer class="manual-footer"><a href="index.html">s3g SIFT manual</a> · <a href="https://github.com/s3g/s3g-sift">Source on GitHub</a></footer>
+  </body>
+</html>
