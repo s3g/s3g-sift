@@ -11,7 +11,7 @@ import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Runs only in the isolated hardware-test APK. All content is synthetic. */
+/** Runs only in the isolated hardware-test APK. Audio fixtures are synthetic except for the optional microphone check. */
 public final class NavigationCheck extends Instrumentation {
     private SiftActivity app;
     private Controls panel;
@@ -20,8 +20,13 @@ public final class NavigationCheck extends Instrumentation {
         if (!condition)
             throw new AssertionError(what);
     }
-    private boolean gpuOnly, lensOnly, wifiOnly;
+    private boolean gpuOnly, lensOnly, wifiOnly, toneOnly, placementOnly, depthOnly, compositionOnly, stereoOnly;
     public void onCreate(Bundle args) {
+        stereoOnly = args != null && "true".equals(args.getString("stereoField"));
+        compositionOnly = args != null && "true".equals(args.getString("composition"));
+        depthOnly = args != null && "true".equals(args.getString("depth"));
+        placementOnly = args != null && "true".equals(args.getString("placement"));
+        toneOnly = args != null && "true".equals(args.getString("tone"));
         lensOnly = args != null && "true".equals(args.getString("lens"));
         wifiOnly = args != null && "true".equals(args.getString("wifi"));
         gpuOnly = args != null && "true".equals(args.getString("gpu"));
@@ -397,7 +402,7 @@ public final class NavigationCheck extends Instrumentation {
                 "Imported named take");
             try (Wave.Reader input = new Wave.Reader(app.source())) {
                 check(input.channels == 2, "Import retains stereo");
-                short[] audio = new short[input.count * 2];
+                float[] audio = new float[input.count * 2];
                 input.interleaved(audio, input.count, 2);
                 for (int i = 0; i < input.count; i++)
                     check(audio[i * 2] == 8192 && audio[i * 2 + 1] == -4096, "Imported L/R samples");
@@ -515,7 +520,7 @@ public final class NavigationCheck extends Instrumentation {
         dir.mkdirs();
         File mono = new File(dir,"fixture.wav"), wav = new File(dir,"take.wav");
         EditorTest.fixture(mono);
-        short[] samples = EditorTest.read(mono), stereo = new short[samples.length * 2];
+        float[] samples = EditorTest.read(mono), stereo = new float[samples.length * 2];
         for (int i = 0; i < samples.length; i++) {
             stereo[i*2] = samples[i];
             stereo[i*2+1] = (short)-samples[i];
@@ -557,12 +562,388 @@ public final class NavigationCheck extends Instrumentation {
         return "PASS Vulkan plot " + full.getWidth() + "x" + full.getHeight()
             + ", 4097 bins, linked anti-phase stereo, zoom, lasso, live cutoff and matching pixels. Median first draw / resolved zoom (5 runs):" + timing;
     }
+    private void chooseRow(int i) {
+        main(() -> {
+            ListView list = (ListView) control("Choices");
+            list.performItemClick(list.getChildAt(i), i, list.getItemIdAtPosition(i));
+        });
+    }
+    private void verifyMixExport() throws Exception {
+        connectQaFolder();
+        ready();
+        press("ARRANGE");
+        press("Export mix");
+        String folder = "Mix-" + UUID.randomUUID();
+        main(() -> {
+            ((EditText) control("Project folder")).setText(folder);
+            ((EditText) control("Item group prefix")).setText("Scene");
+        });
+        popupPress("Export");
+        ready();
+        File expected = File.createTempFile("expected-", ".wav", app.getCacheDir());
+        try {
+            app.compose.scene.render(expected, 0, app.compose.scene.frames(), false, app.fftSize());
+            for (SiftFolder.Entry e : qaFolder.wavs())
+                if (e.path.equals("Projects/" + folder + "/Scene-001.wav")) {
+                    try (InputStream in = app.getContentResolver().openInputStream(e.uri);
+                         InputStream local = new FileInputStream(expected)) {
+                        DataInputStream got = new DataInputStream(in);
+                        byte[] a = new byte[8192], b = new byte[8192];
+                        for (int n; (n = local.read(a)) != -1;) {
+                            got.readFully(b, 0, n);
+                            for (int i = 0; i < n; i++)
+                                check(a[i] == b[i], "Exported mix payload");
+                        }
+                        check(got.read() == -1, "Exported mix duration");
+                        return;
+                    }
+                }
+            throw new AssertionError("Missing named mix export");
+        } finally {
+            expected.delete();
+        }
+    }
+    private void openUltrasound() throws Exception {
+        android.content.ContentResolver resolver = app.getContentResolver();
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("_display_name", "SIFT ultrasonic test " + UUID.randomUUID() + ".wav");
+        values.put("mime_type", "audio/wav");
+        android.net.Uri uri =
+            resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values);
+        check(uri != null, "Create ultrasonic WAV fixture");
+        try {
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                out.write(WavImportTest.ultrasound(384000, 48001));
+            }
+            main(() -> app.onNewIntent(new Intent(Intent.ACTION_VIEW, uri)));
+            for (int i = 0; i < 150 && app.parameterDialog == null; i++)
+                SystemClock.sleep(20);
+            chooseRow(0);
+            ready();
+            check(app.captureRate == 384000 && app.frames == 48001, "Open real 384 kHz document");
+            press("EXPORT");
+            press("WAV 384 kHz");
+            check(app.wavRate() == 48000, "Audible export rate");
+            press("WAV 48 kHz");
+            check(app.wavRate() == 384000, "Original export rate");
+            open(app.take);
+            check(app.captureRate == 384000, "Capture rate reopens");
+        } finally {
+            resolver.delete(uri, null, null);
+        }
+    }
+    private String compositionChecks() throws Exception {
+        File dir = new File(new File(app.getFilesDir(), "takes"), "composition-qa-" + UUID.randomUUID());
+        check(dir.mkdirs(), "fixture");
+        File wav = new File(dir, "take.wav");
+        EditorTest.fixture(wav);
+        File layers = new File(dir, "layers-" + UUID.randomUUID());
+        check(layers.mkdir(), "layers");
+        Analysis.run(wav, layers, Takes.AUTO, p -> {});
+        Takes.publish(dir, layers);
+        open(dir);
+        main(() -> app.select(EditorTest.shape()));
+        press("ARRANGE");
+        press("Lift");
+        ready();
+        press("Copy clip");
+        press("Start");
+        setNumber("Clip start (ms)", 1600);
+        popupPress("Apply");
+        press("Pitch");
+        chooseRow(1);
+        setNumber("Transpose (semitones)", 7);
+        popupPress("Apply");
+        main(() -> {
+            assertFits(panel);
+            check(app.compose.scene.current().semis == 7 && app.compose.scene.current().at == 76800,
+                "clip parameters");
+        });
+        press("Solo");
+        press("Loop");
+        press("Play");
+        ready();
+        SystemClock.sleep(950);
+        main(() -> check(app.playing(), "solo running past loop end"));
+        press("Stop");
+        press("Solo");
+        press("Loop");
+        press("Undo");
+        main(() -> check(app.compose.scene.current().semis == 0, "arrangement undo"));
+        press("Redo");
+        main(() -> check(app.compose.scene.current().semis == 7, "arrangement redo"));
+        open(dir);
+        check(app.compose.scene.clips.size() == 2 && app.compose.scene.current().semis == 7, "reopen");
+        main(() -> app.select(EditorTest.shape()));
+        press("SIFT");
+        press("Find all");
+        ready();
+        press("Review");
+        int wanted = 0;
+        for (Occurrences.Item item : app.group)
+            if (item.included)
+                wanted++;
+        press("Send to Arrange");
+        ready();
+        check(app.compose.scene.clips.size() == 2 + wanted && app.compose.scene.current().group != 0,
+            "review to arrangement");
+        press("Group");
+        chooseRow(0);
+        setNumber("Spacing (%)", 50);
+        popupPress("Apply");
+        press("Feather");
+        chooseRow(0);
+        setNumber("Clip time feather (ms)", 13);
+        popupPress("Apply");
+        ready();
+        check(app.compose.scene.feathers(app.compose.scene.current())[0] == 13, "Editable clip feather");
+        screenshot("arrangement", lower.getWindow());
+        verifyMixExport();
+        main(() -> app.select(0, Wave.RATE * 2));
+        press("EDIT");
+        press("Gain brush");
+        press("FFT " + app.compose.brush.fft);
+        chooseRow(0);
+        fieldTap(.86, 1450);
+        main(() -> {
+            assertFits(panel);
+            check(
+                app.compose.brush.fft == 512 && app.compose.brush.strokes.size() == 1, "dense brush stroke");
+        });
+        press("REMOVED");
+        press("Loop");
+        press("Play");
+        ready();
+        main(() -> check(app.playing(), "removed audition"));
+        press("EDITED");
+        ready();
+        main(() -> check(app.playing(), "edited audition after comparison"));
+        press("Stop");
+        screenshot("detail-brush", lower.getWindow());
+        press("Apply brush");
+        ready();
+        check(!Arrays.equals(EditorTest.read(wav), EditorTest.read(app.source())), "brush affected audio");
+        press("Undo");
+        ready();
+        check(Arrays.equals(EditorTest.read(wav), EditorTest.read(app.source()))
+                && app.compose.scene.clips.size() == 2 + wanted,
+            "gain undo and saved arrangement");
+        press("SELECT");
+        press("Wand");
+        press("Params");
+        press(app.selectionFFT == 0 ? "Take grid" : "Grid " + app.selectionFFT);
+        chooseRow(1);
+        press("Back");
+        fieldTap(.91, 1460);
+        check(app.selection != null && app.selection.cells != null && app.selection.cells.hop == 64,
+            "on-device dense wand");
+        File testWav = File.createTempFile("ultrasonic-", ".wav", app.getCacheDir());
+        try {
+            WavImportTest.ultrasonicRoundTrip(testWav);
+        } finally {
+            testWav.delete();
+        }
+        openUltrasound();
+        cleanQa();
+        return "PASS lift, copy, positioning, semitones, solo loop, edit history, reopen, match group and spacing, dense brush, comparison, Apply/Undo, fine-grid wand and ultrasonic WAV round-trip.";
+    }
+    private String stereoFieldChecks() throws Exception {
+        File dir = new File(new File(app.getFilesDir(), "takes"), "stereo-qa-" + UUID.randomUUID());
+        check(dir.mkdirs(), "Create stereo test take");
+        File wav = new File(dir, "take.wav");
+        EditorTest.fixture(wav);
+        float[] mono = EditorTest.read(wav);
+        File layers = new File(dir, "layers-" + UUID.randomUUID());
+        check(layers.mkdir(), "Create stereo test layers");
+        Analysis.run(wav, layers, Takes.AUTO, p -> {});
+        Takes.publish(dir, layers);
+        open(dir);
+        press("EDIT");
+        main(() -> { assertFits(panel); app.select(0, 0); });
+        press("Stereo");
+        main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.CUSTOM.ordinal()));
+        setNumber("Width (%)", 85);
+        setNumber("Low crossover (Hz)", 500);
+        setNumber("High crossover (Hz)", 350);
+        popupPress("Apply");
+        main(() -> check(((EditText) control("High crossover (Hz)")).getError() != null, "Crossovers validated"));
+        setNumber("High crossover (Hz)", 3000);
+        setNumber("Low pan", -60);
+        setNumber("Mid pan", 25);
+        setNumber("High pan", 100);
+        popupPress("Original");
+        main(() -> check(app.playing(), "Dry audition"));
+        popupPress("Preview");
+        Audition player = (Audition) field(app, "player");
+        boolean stereo = false;
+        for (int i = 0; i < 120 && !stereo; i++) {
+            synchronized (player) {
+                android.media.AudioTrack track = (android.media.AudioTrack) field(player, "track");
+                stereo = track != null && track.getChannelCount() == 2 && track.getPlaybackHeadPosition() > 0;
+            }
+            if (!stereo) SystemClock.sleep(10);
+        }
+        check(stereo, "Stereo preview playback clock");
+        popupPress("Stop");
+        main(() -> check(!app.playing(), "Stop preview"));
+        popupPress("Cancel");
+        main(() -> check(app.channels == 1 && app.working.equals(dir), "Cancel preserves mono audio"));
+        press("Stereo");
+        main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.TILT.ordinal()));
+        setNumber("Width (%)", 75);
+        popupPress("Apply");
+        ready();
+        File rendered = app.source();
+        try (Wave.Reader in = new Wave.Reader(rendered)) {
+            check(in.channels == 2 && in.bits == 24 && in.count == mono.length, "24-bit stereo revision");
+            float[] s = new float[2 * in.count];
+            in.interleaved(s, in.count, 2);
+            int spread = 0;
+            for (int i = 0; i < in.count; i++) {
+                check(Wave.code(s[2*i]) + Wave.code(s[2*i+1]) == 2 * Wave.code(mono[i]), "Exact fold-down");
+                if (s[2*i] != s[2*i+1]) spread++;
+            }
+            check(spread > 4000, "Mono source spread across channels");
+        }
+        press("Undo"); ready();
+        check(app.channels == 1 && app.source().equals(wav), "Undo restores mono");
+        press("Redo"); ready();
+        check(app.channels == 2 && rendered.equals(app.source()), "Redo restores stereo");
+        open(dir);
+        check(rendered.equals(app.source()) && app.channels == 2, "Reopen stereo revision");
+        return "PASS stereo controls, crossover validation, Original and stereo AudioTrack preview, Stop, Cancel, 24-bit Apply, exact fold-down, Undo, Redo and reopen.";
+    }
+    private String placementChecks() throws Exception {
+        File dir = new File(new File(app.getFilesDir(), "takes"), "placement-qa-" + UUID.randomUUID());
+        check(dir.mkdirs(), "Create isolated edit fixture");
+        File wav = new File(dir, "take.wav");
+        EditorTest.fixture(wav);
+        float[] original = EditorTest.read(wav);
+        File layers = new File(dir, "layers-" + UUID.randomUUID());
+        check(layers.mkdir(), "Create layers");
+        Analysis.run(wav, layers, Takes.AUTO, p -> {});
+        Takes.publish(dir,layers);
+        open(dir);
+        main(() -> { app.navigate(Controls.Page.EDIT); app.select(EditorTest.shape()); });
+        press("Cut"); ready();
+        float[] cut = EditorTest.read(app.source());
+        main(() -> app.select(0,0));
+        press("Paste");
+        main(() -> {
+            assertFits(panel);
+            check(app.placement.origin == EditorTest.FIRST && app.placement.mix, "Stored spectral origin");
+        });
+        press("Original"); press("Apply paste"); ready();
+        check(Arrays.equals(original,EditorTest.read(app.source())), "Paste at original coordinates restores source");
+        press("Undo"); ready();
+        press("Paste");
+        fieldTap(2.0,3100);
+        int position=app.placement.at;
+        check(Math.abs(position-2*Wave.RATE)<800 && app.placement.shiftHz>1000,"Touch sets both axes");
+        press("Apply paste"); ready();
+        float[] relocated=EditorTest.read(app.source());
+        check(relocated.length==cut.length,"Spectral paste retains take duration");
+        int changed=0;
+        for(int i=0;i<cut.length;i++) {
+            if(i<position || i>=position+EditorTest.D) check(relocated[i]==cut[i],"Scoped paste");
+            else if(relocated[i]!=cut[i]) changed++;
+        }
+        check(changed>5000,"Shifted clip rendered at target");
+        press("Undo"); ready();
+        check(Arrays.equals(cut,EditorTest.read(app.source())),"Undo placement");
+        press("Undo"); ready();
+        main(() -> app.select(Wave.RATE, 3*Wave.RATE));
+        press("Trim/Fade");
+        main(() -> { assertFits(panel); check(app.edges.from==Wave.RATE && app.edges.to==3*Wave.RATE,"Trim selection"); });
+        press("Fade in 0 ms"); setNumber("Fade in (ms)",100); popupPress("Apply");
+        press("Fade out 0 ms"); setNumber("Fade out (ms)",200); popupPress("Apply");
+        press("Play");
+        main(() -> check(app.playing(),"Audition fades"));
+        press("Stop");
+        press("Apply edges"); ready();
+        float[] edited=EditorTest.read(app.source());
+        check(edited.length==2*Wave.RATE && edited[0]==0 && edited[edited.length-1]==0,"Trim and fades");
+        for (int i=Wave.RATE/4;i<Wave.RATE;i++) check(edited[i]==original[Wave.RATE+i],"Untouched trim interior");
+        press("Undo"); ready();
+        check(Arrays.equals(original,EditorTest.read(app.source())),"Undo trim and fades");
+        press("Redo"); ready();
+        check(Arrays.equals(edited,EditorTest.read(app.source())),"Redo trim and fades");
+        return "PASS original and spectrogram-target paste, trim, dual fades, audition and undo/redo.";
+    }
+    private String toneChecks() throws Exception {
+        File dir = new File(new File(app.getFilesDir(), "takes"), "tone-qa-" + UUID.randomUUID());
+        check(dir.mkdirs(), "Isolated tone take");
+        try {
+            File wav = new File(dir, "take.wav");
+            EditorTest.fixture(wav);
+            float[] original = EditorTest.read(wav);
+            File layers = new File(dir, "layers-" + UUID.randomUUID());
+            check(layers.mkdir(), "Tone analysis folder");
+            Analysis.run(wav, layers, Takes.AUTO, p -> {});
+            Takes.publish(dir, layers);
+            open(dir);
+            press("SETUP");
+            main(() -> {
+                Rect usb = rect(key("Share USB")), wifi = rect(key("Share WiFi"));
+                check(usb.top == wifi.top && usb.right <= wifi.left, "Adjacent abbreviated sharing controls");
+            });
+            press("EDIT");
+            int first = app.frames / 5, last = app.frames * 4 / 5;
+            main(() -> app.select(first, last));
+            press("Tone");
+            main(() -> {
+                assertFits(panel);
+                check(!key("Apply tone").isEnabled(), "Neutral tone disables Apply");
+                FieldView field = app.field;
+                float x = field.plot.centerX(), y = field.plot.centerY();
+                long now = SystemClock.uptimeMillis();
+                for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP}) {
+                    MotionEvent e = MotionEvent.obtain(now, now, action, action == MotionEvent.ACTION_DOWN ? x :
+                        x-field.plot.width()/4, y, 0);
+                    field.onTouchEvent(e);
+                    e.recycle();
+                }
+                check(app.tone.settings.get(SpectralTone.Control.EXPOSURE) == -9, "Upper drag adjusts gain");
+                check(app.start == first && app.end == last, "Drag retains time selection");
+            });
+            boolean displayed = false;
+            for (int i=0; i<150 && !displayed; i++) {
+                displayed = field(app.field,"toneImage") != null || field(app.field,"toneDetail") != null;
+                if (!displayed) SystemClock.sleep(60);
+            }
+            check(displayed,"Graded spectrogram preview");
+            press("Bypass");
+            main(() -> check(!key("Apply tone").isEnabled(), "Bypass audition"));
+            press("Bypass");
+            press("Play");
+            main(() -> check(app.playing(), "Live audition"));
+            press("Brightness");
+            main(() -> app.toneValue(4));
+            press("Stop");
+            press("Apply tone");
+            ready();
+            check(app.history.cursor == 1 && !app.working.equals(dir), "Single undoable revision");
+            float[] edited = EditorTest.read(app.source());
+            check(edited.length == original.length && !Arrays.equals(original, edited), "Audio changed");
+            for (int i=0; i<original.length; i++)
+                if (i<first || i>=last) check(original[i]==edited[i],"Samples outside the selection");
+            press("Undo");
+            ready();
+            check(Arrays.equals(original, EditorTest.read(app.source())), "Undo restores source");
+            press("Redo");
+            ready();
+            check(Arrays.equals(edited, EditorTest.read(app.source())), "Redo restores tone");
+            return "PASS upper spectrogram gesture and preview, live audition, bypass, range edit, undo/redo and sharing labels.";
+        } finally {
+            main(() -> app.stopAudio());
+        }
+    }
     private String lensChecks() throws Exception {
         File dir = new File(new File(app.getFilesDir(),"takes"),"lens-qa-" + UUID.randomUUID());
         dir.mkdirs();
         File mono = new File(dir,"example.wav"), wav = new File(dir,"take.wav");
         EditorTest.fixture(mono);
-        short[] samples = EditorTest.read(mono), stereo = new short[samples.length*2];
+        float[] samples = EditorTest.read(mono), stereo = new float[samples.length*2];
         for (int i=0;i<samples.length;i++) {
             double t=i/(double)Wave.RATE, phase=2*Math.PI*(355*t+4*t*t);
             stereo[i*2] = samples[i];
@@ -627,7 +1008,7 @@ public final class NavigationCheck extends Instrumentation {
     }
     private String wifiChecks() throws Exception {
         press("SETUP");
-        press("Share over Wi-Fi");
+        press("Share WiFi");
         for(int i=0; i<100 && app.parameterDialog == null; i++) SystemClock.sleep(50);
         check(app.wifiShare != null && app.parameterDialog != null,"Wi-Fi session: " + app.status);
         File session = new File(app.getFilesDir(),"wifi-session");
@@ -642,7 +1023,7 @@ public final class NavigationCheck extends Instrumentation {
                 SystemClock.sleep(250);
             }
             check(complete,"Waiting for Wi-Fi round trip from Mac");
-            press("Wi-Fi details");
+            press("Share WiFi");
             popupPress("Stop sharing");
             check(!app.sharingWifi(),"Stop ends session");
         } finally { session.delete(); }
@@ -653,7 +1034,7 @@ public final class NavigationCheck extends Instrumentation {
         parent.mkdirs();
         File wav = new File(parent, "take.wav");
         int length = 2 * Wave.RATE;
-        short[] source = new short[length * 2];
+        float[] source = new float[length * 2];
         for (int i = 0; i < length; i++) {
             double t = i / (double) Wave.RATE;
             short low = (short) (4200 * Math.sin(2 * Math.PI * 750 * t)),
@@ -686,7 +1067,7 @@ public final class NavigationCheck extends Instrumentation {
         press("Keep tones");
         ready();
         check(parent.equals(app.take) && app.history.dirty() && app.channels == 2, "Tones applied in place");
-        short[] tones = new short[2 * count];
+        float[] tones = new float[2 * count];
         try (Wave.Reader a = new Wave.Reader(app.source())) {
             a.seek(start);
             a.interleaved(tones, count, 2);
@@ -701,7 +1082,7 @@ public final class NavigationCheck extends Instrumentation {
         press("Keep residue");
         ready();
         try (Wave.Reader b = new Wave.Reader(app.source())) {
-            short[] rest = new short[tones.length];
+            float[] rest = new float[tones.length];
             b.seek(start);
             b.interleaved(rest, count, 2);
             for (int i = 0; i < rest.length; i++)
@@ -907,6 +1288,54 @@ public final class NavigationCheck extends Instrumentation {
                 && Takes.list(take.getParentFile()).length == count,
             "Cancel leaves draft untouched");
     }
+    private String captureDepth(boolean raw) throws Exception {
+        File dir = new File(app.getCacheDir(), "depth-" + UUID.randomUUID());
+        String[] failure = {null};
+        Mic mic = new Mic(app, dir, false, raw, (saved, error) -> failure[0] = error);
+        try {
+            mic.start();
+            long deadline = SystemClock.elapsedRealtime() + 4500;
+            while (!mic.ready && mic.isAlive() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
+            check(mic.ready, "Arm: " + failure[0]);
+            SystemClock.sleep(250);
+            mic.record();
+            SystemClock.sleep(700);
+            mic.finish();
+            mic.join(3000);
+            check(!mic.isAlive() && failure[0] == null, "Capture: " + failure[0]);
+            try (Wave.Reader r = new Wave.Reader(new File(dir, "take.wav"))) {
+                check(r.bits == 24 && r.channels == 1 && r.count > Wave.RATE / 2, "24-bit mono capture");
+                float[] block = new float[2048];
+                int fine = 0, active = 0;
+                for (int n; (n = r.read(block, block.length)) > 0;)
+                    for (int i = 0; i < n; i++) {
+                        int code = Wave.code(block[i]);
+                        if (code != 0) active++;
+                        if ((code & 255) != 0) fine++;
+                    }
+                return mic.input + ", " + r.count + " frames, " + active + " nonzero, " + fine + " with low bits";
+            }
+        } finally {
+            mic.finish();
+            mic.join(3000);
+            if (!mic.isAlive()) {
+                File[] files = dir.listFiles();
+                if (files != null) for (File f : files) f.delete();
+                dir.delete();
+            }
+        }
+    }
+    private void cleanQa() {
+        if (qaFolder != null
+            && android.provider.DocumentsContract.getDocumentId(qaFolder.root).equals("primary:" + qaPath)) {
+            qaFolder.discard(qaFolder.root);
+            String parent = qaPath.substring(0, qaPath.lastIndexOf('/'));
+            try (ParcelFileDescriptor ignored = getUiAutomation().executeShellCommand("rmdir /sdcard/"
+                     + parent + " /sdcard/" + parent.substring(0, parent.lastIndexOf('/')))) {
+            } catch (IOException ignored) {
+            }
+        }
+    }
     public void onStart() {
         Bundle report = new Bundle();
         int code = Activity.RESULT_CANCELED;
@@ -917,10 +1346,22 @@ public final class NavigationCheck extends Instrumentation {
                                                        .setClassName(pkg, "com.s3g.sift.SiftActivity")
                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             waitForIdleSync();
-            if (gpuOnly || lensOnly) {
+            if (depthOnly) {
+                File fixture = File.createTempFile("depth-", ".wav", app.getCacheDir());
+                try { WavImportTest.precision(fixture); } finally { fixture.delete(); }
+                report.putString("stream", "PASS 24-bit import, edit, export and capture. "
+                    + captureDepth(false) + ". " + captureDepth(true) + ".");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
+            if (gpuOnly || lensOnly || toneOnly || placementOnly || compositionOnly || stereoOnly) {
                 lower = (Presentation) field(app, "lower");
                 panel = (Controls) field(app, "panel");
-                report.putString("stream", lensOnly ? lensChecks() : gpuChecks());
+                report.putString("stream",
+                    stereoOnly ? stereoFieldChecks() : compositionOnly
+                        ? compositionChecks()
+                        : placementOnly ? placementChecks()
+                                        : toneOnly ? toneChecks() : lensOnly ? lensChecks() : gpuChecks());
                 finish(Activity.RESULT_OK,report);
                 return;
             }
@@ -950,7 +1391,7 @@ public final class NavigationCheck extends Instrumentation {
                 File d = new File(root, "2025-01-01 00-00-0" + i + " silent QA");
                 d.mkdirs();
                 try (Wave.Writer w = new Wave.Writer(new File(d, "take.wav"))) {
-                    w.put(new short[Wave.RATE * 2], Wave.RATE * 2);
+                    w.put(new float[Wave.RATE * 2], Wave.RATE * 2);
                 }
             }
             File take = new File(root, "2099-01-01 00-00-00 field QA");
@@ -1030,7 +1471,7 @@ public final class NavigationCheck extends Instrumentation {
             double seconds = (EditorTest.FIRST + EditorTest.D * .5) / Wave.RATE;
             File quiet = new File(root, "2025-01-01 00-01-00 quiet QA");
             quiet.mkdirs();
-            short[] samples = EditorTest.read(wav);
+            float[] samples = EditorTest.read(wav);
             for (int i = 0; i < samples.length; i++)
                 samples[i] = (short) (samples[i] / 256);
             try (Wave.Writer w = new Wave.Writer(new File(quiet, "take.wav"))) {
@@ -1158,12 +1599,7 @@ public final class NavigationCheck extends Instrumentation {
         } catch (Throwable e) {
             report.putString("stream", android.util.Log.getStackTraceString(e));
         }
-        if (qaFolder != null && android.provider.DocumentsContract.getDocumentId(qaFolder.root).equals("primary:" + qaPath)) {
-            qaFolder.discard(qaFolder.root);
-            String parent = qaPath.substring(0, qaPath.lastIndexOf('/'));
-            try (ParcelFileDescriptor ignored = getUiAutomation().executeShellCommand("rmdir /sdcard/" + parent + " /sdcard/" + parent.substring(0, parent.lastIndexOf('/')))) {}
-            catch (IOException ignored) {}
-        }
+        cleanQa();
         finish(code, report);
     }
 }

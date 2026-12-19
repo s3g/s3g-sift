@@ -19,7 +19,7 @@ public final class PartialTest {
     }
     static void run(File dir, int size, boolean stereo) throws Exception {
         int n = R * 4 + 71, channels = stereo ? 2 : 1;
-        short[] mix = new short[n * channels], wanted = new short[mix.length];
+        float[] mix = new float[n * channels], wanted = new float[mix.length];
         for (int i = 0; i < n; i++) {
             double t = i / (double) R,
                    gain = t >= 2.8 && t < 3.5 ? 0 : 6500 * (.7 + .3 * Math.cos(2 * Math.PI * t));
@@ -55,7 +55,7 @@ public final class PartialTest {
             check(a.count == duration && b.count == duration && a.channels == channels
                     && b.channels == channels,
                 "aligned canvas format");
-            short[] tones = new short[duration * channels], residue = new short[tones.length];
+            float[] tones = new float[duration * channels], residue = new float[tones.length];
             a.interleaved(tones, duration, channels);
             b.interleaved(residue, duration, channels);
             for (int db : new int[] {0, -6, -12, -18, -24}) {
@@ -64,11 +64,11 @@ public final class PartialTest {
                 try (Wave.Reader reader = new Wave.Reader(focus)) {
                     check(
                         reader.count == duration && reader.channels == channels, "Foreground canvas bounds");
-                    short[] out = new short[tones.length];
+                    float[] out = new float[tones.length];
                     reader.interleaved(out, duration, channels);
                     double gain = Math.pow(10, db / 20.0);
                     for (int i = 0; i < out.length; i++)
-                        check(out[i] == tones[i] + Math.round(gain * residue[i]),
+                        check(out[i] == tones[i] + Wave.quantize(gain * residue[i]),
                             "Foreground applies the chosen bed level to both channels");
                 }
             }

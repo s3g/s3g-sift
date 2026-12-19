@@ -3,6 +3,7 @@ package com.s3g.sift;
 import android.content.Context;
 import android.media.*;
 import java.io.*;
+import java.nio.*;
 import java.util.Arrays;
 
 final class Mic extends Thread {
@@ -15,7 +16,8 @@ final class Mic extends Thread {
     private final boolean preferRaw;
     private volatile boolean stopping, writeTake;
     volatile boolean ready;
-    volatile int frames, peak;
+    volatile int frames;
+    volatile float peak;
     volatile String input = "Opening built-in mic";
     final int[] marks = Takes.AUTO.clone();
 
@@ -53,29 +55,52 @@ final class Mic extends Thread {
             ? new int[] {MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC}
             : new int[] {MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION};
-        int min = AudioRecord.getMinBufferSize(
-            Wave.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (min <= 0)
-            throw new IOException("48 kHz mono input unavailable");
+        int[] formats = android.os.Build.VERSION.SDK_INT >= 31
+            ? new int[] {AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT}
+            : new int[] {AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT};
         for (int source : sources) {
-            AudioRecord r = null;
-            try {
-                r = new AudioRecord(source, Wave.RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min * 2, 8192));
-                if (r.getState() == AudioRecord.STATE_INITIALIZED && r.setPreferredDevice(builtIn)) {
-                    r.startRecording();
-                    if (r.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                        input = source == MediaRecorder.AudioSource.UNPROCESSED ? "Built-in mic · raw"
-                                                                                : "Built-in mic";
-                        return r;
+            for (int format : formats) {
+                int min = AudioRecord.getMinBufferSize(Wave.RATE, AudioFormat.CHANNEL_IN_MONO, format);
+                if (min <= 0) continue;
+                AudioRecord r = null;
+                try {
+                    r = new AudioRecord.Builder().setAudioSource(source)
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(Wave.RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(format).build())
+                        .setBufferSizeInBytes(Math.max(min * 2, 2048 * sampleBytes(format))).build();
+                    if (r.getState() == AudioRecord.STATE_INITIALIZED && r.setPreferredDevice(builtIn)) {
+                        r.startRecording();
+                        if (r.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) return r;
                     }
+                } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException ignored) {
+                    // Try the next encoding on this source.
                 }
-            } catch (IllegalArgumentException | IllegalStateException ignored) {
+                if (r != null) r.release();
             }
-            if (r != null)
-                r.release();
         }
         throw new IOException("Could not open built-in microphone");
+    }
+
+    private static int sampleBytes(int format) {
+        if (format == AudioFormat.ENCODING_PCM_24BIT_PACKED) return 3;
+        return format == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2;
+    }
+    private static String name(int format) {
+        switch (format) {
+            case AudioFormat.ENCODING_PCM_16BIT: return "16-bit";
+            case AudioFormat.ENCODING_PCM_24BIT_PACKED: return "24-bit";
+            case AudioFormat.ENCODING_PCM_FLOAT: return "float";
+            case AudioFormat.ENCODING_PCM_32BIT: return "32-bit";
+            default: return "unknown";
+        }
+    }
+    private static String inputLabel(AudioRecord r) {
+        String mic = r.getAudioSource() == MediaRecorder.AudioSource.UNPROCESSED ? "Raw" : "Mic";
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            AudioRecordingConfiguration config = r.getActiveRecordingConfiguration();
+            if (config != null) return mic + " · " + name(config.getFormat().getEncoding()) + " device";
+        }
+        return mic + " · " + name(r.getAudioFormat()) + " stream";
     }
 
     @Override
@@ -87,21 +112,33 @@ final class Mic extends Thread {
         try {
             recorder = open();
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
-            short[] block = new short[1024], ring = new short[Wave.RATE * 2];
+            float[] block = new float[1024], ring = new float[Wave.RATE * 2];
+            int format = recorder.getAudioFormat(), width = sampleBytes(format);
+            ByteBuffer pcm = ByteBuffer.allocateDirect(block.length * width).order(ByteOrder.nativeOrder());
             int ringPos = 0, buffered = 0, blocks = 0;
             while (!stopping) {
-                int n = recorder.read(block, 0, block.length);
-                if (n <= 0)
-                    throw new IOException("Microphone read failed (" + n + ")");
+                pcm.clear();
+                int bytes = recorder.read(pcm, pcm.capacity(), AudioRecord.READ_BLOCKING);
+                if (bytes <= 0 || bytes % width != 0)
+                    throw new IOException("Microphone read failed (" + bytes + ")");
+                int n = bytes / width;
+                for (int i = 0; i < n; i++) {
+                    if (format == AudioFormat.ENCODING_PCM_FLOAT) block[i] = pcm.getFloat() * 32768f;
+                    else if (width == 3) {
+                        int sample = (pcm.get() & 255) | (pcm.get() & 255) << 8 | pcm.get() << 16;
+                        block[i] = sample / 256f;
+                    } else block[i] = pcm.getShort();
+                }
                 if (blocks++ % 8 == 0) {
                     AudioDeviceInfo route = recorder.getRoutedDevice();
                     if (route == null || route.getType() != AudioDeviceInfo.TYPE_BUILTIN_MIC)
                         throw new IOException("Built-in mic route unavailable");
+                    input = inputLabel(recorder);
                 }
                 ready = true;
-                int level = 0;
+                float level = 0;
                 for (int i = 0; i < n; i++)
-                    level = Math.max(level, Math.abs((int) block[i]));
+                    level = Math.max(level, Math.abs(block[i]));
                 peak = level;
                 if (!writeTake) {
                     for (int i = 0; i < n; i++) {
@@ -116,7 +153,7 @@ final class Mic extends Thread {
                         throw new IOException("Could not create take");
                     writer = new Wave.Writer(new File(dir, "capture.part"));
                     if (buffered > 0) {
-                        short[] pre = new short[buffered];
+                        float[] pre = new float[buffered];
                         int offset = (ringPos - buffered + ring.length) % ring.length;
                         for (int i = 0; i < buffered; i++)
                             pre[i] = ring[(offset + i) % ring.length];

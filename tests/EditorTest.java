@@ -7,7 +7,7 @@ public final class EditorTest {
     static final int R = Wave.RATE, N = 8 * R, D = 24576, FIRST = 32768;
     // Grid-aligned repeats, a quieter repeat, a higher-pitched distractor, and an overlapping drone.
     static void fixture(File file) throws Exception {
-        short[] audio = new short[N];
+        float[] audio = new float[N];
         for (int i = 0; i < N; i++) {
             double v = 2600 * Math.sin(2 * Math.PI * 280 * i / R);
             for (int j = 0; j < 4; j++) {
@@ -36,14 +36,14 @@ public final class EditorTest {
         if (!ok)
             throw new AssertionError(msg);
     }
-    static short[] read(File f) throws Exception {
+    static float[] read(File f) throws Exception {
         try (Wave.Reader r = new Wave.Reader(f)) {
-            short[] pcm = new short[r.count];
+            float[] pcm = new float[r.count];
             r.read(pcm, pcm.length);
             return pcm;
         }
     }
-    static double projection(short[] pcm, double hz, int start, int end) {
+    static double projection(float[] pcm, double hz, int start, int end) {
         double a = 0, b = 0;
         for (int i = start; i < end; i++) {
             a += pcm[i] * Math.cos(2 * Math.PI * hz * i / R);
@@ -64,7 +64,7 @@ public final class EditorTest {
     static void run(File dir) throws Exception {
         File source = new File(dir, "take.wav");
         fixture(source);
-        short[] orig = read(source);
+        float[] orig = read(source);
         displayOverlap(source, orig);
         for (int size : new int[] {2048, 4096, 8192}) {
             File layers = new File(dir, "res-" + size);
@@ -91,9 +91,9 @@ public final class EditorTest {
                 && scored.at(100).size() < normal.size(), "monotonic cutoff retains seed");
             normal.get(1).included = false;
             check(!scored.at(64).get(1).included, "review exclusions survive cutoff changes");
-            int[] sum = new int[N];
+            double[] sum = new double[N];
             for (int i = 1; i < 4; i++) {
-                short[] stem = read(new File(layers, Analysis.FILES[i]));
+                float[] stem = read(new File(layers, Analysis.FILES[i]));
                 for (int j = 0; j < N; j++)
                     sum[j] += stem[j];
             }
@@ -101,7 +101,7 @@ public final class EditorTest {
                 check(sum[i] == orig[i], "sum exact at every FFT size");
         }
         File mixed = new File(dir, "pair.wav");
-        short[] pair = new short[R * 2];
+        float[] pair = new float[R * 2];
         for (int i = 0; i < pair.length; i++)
             pair[i] = (short) (7000
                 * (Math.sin(2 * Math.PI * 1000 * i / R) + Math.sin(2 * Math.PI * 1020 * i / R)));
@@ -112,7 +112,7 @@ public final class EditorTest {
         double[] separation = new double[2];
         for (int j = 0; j < 2; j++) {
             File clip = TakeEditor.copy(mixed, dir, 0, pair.length, narrow, j == 0 ? 2048 : 8192);
-            short[] pcm = read(clip);
+            float[] pcm = read(clip);
             separation[j] = 20
                 * Math.log10(
                     projection(pcm, 1000, R / 2, 3 * R / 2) / projection(pcm, 1020, R / 2, 3 * R / 2));
@@ -133,7 +133,7 @@ public final class EditorTest {
         TakeEditor.render(cut, pasted, TakeEditor.Op.PASTE, FIRST, FIRST, null, time, 2048);
         check(Arrays.equals(orig, read(pasted)), "time cut/paste restores source");
         TakeEditor.render(source, cut, TakeEditor.Op.REMOVE, FIRST, FIRST + D, null, null, 2048);
-        short[] erased = read(cut);
+        float[] erased = read(cut);
         for (int i = 0; i < N; i++)
             check(erased[i] == (i >= FIRST && i < FIRST + D ? 0 : orig[i]), "erase keeps timeline");
         File version = new File(dir, "edit-" + UUID.randomUUID());
@@ -164,29 +164,29 @@ public final class EditorTest {
                 && TakeEditor.history(dir).revisions.size() == 1,
             "clean save removes redo");
         check(source.isFile(), "original capture retained");
-        File dry = wave(dir, "dry-fixture", new short[] {1, 2, 100, 100, 10, 12, 14});
-        File removed = wave(dir, "removed-fixture", new short[] {30, 40});
-        File wet = wave(dir, "wet-fixture", new short[] {20, 21, 22, 23});
+        File dry = wave(dir, "dry-fixture", new float[] {1, 2, 100, 100, 10, 12, 14});
+        File removed = wave(dir, "removed-fixture", new float[] {30, 40});
+        File wet = wave(dir, "wet-fixture", new float[] {20, 21, 22, 23});
         File joined = new File(dir, "joined.wav");
         TakeEditor.apply(dry, removed, wet, joined, 2, 4, true, p -> {});
-        check(Arrays.equals(read(joined), new short[] {1, 2, 90, 81, 32, 35, 14}),
+        check(Arrays.equals(read(joined), new float[] {1, 2, 90, 81, 32, 35, 14}),
             "band replacement and tail over following audio");
         TakeEditor.apply(dry, removed, wet, joined, 5, 7, true, p -> {});
-        check(Arrays.equals(read(joined), new short[] {1, 2, 100, 100, 10, 2, -5, 22, 23}),
+        check(Arrays.equals(read(joined), new float[] {1, 2, 100, 100, 10, 2, -5, 22, 23}),
             "extend tail past EOF");
         TakeEditor.apply(dry, removed, wet, joined, 2, 4, false, p -> {});
-        check(Arrays.equals(read(joined), new short[] {1, 2, 90, 81, 22, 23, 10, 12, 14}),
+        check(Arrays.equals(read(joined), new float[] {1, 2, 90, 81, 22, 23, 10, 12, 14}),
             "ripple expansion preserves suffix");
         System.out.println("Passed edit, undo, search, export-mask and FFT checks.");
     }
-    static File wave(File dir, String name, short[] samples) throws IOException {
+    static File wave(File dir, String name, float[] samples) throws IOException {
         File wav = new File(dir, name + ".wav");
         try (Wave.Writer out = new Wave.Writer(wav)) {
             out.put(samples, samples.length);
         }
         return wav;
     }
-    static void displayOverlap(File source, short[] audio) throws Exception {
+    static void displayOverlap(File source, float[] audio) throws Exception {
         SpectrumViewRange range = new SpectrumViewRange(audio.length).around(FIRST, FIRST + D, shape());
         int previousChanges = 0;
         for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values()) {

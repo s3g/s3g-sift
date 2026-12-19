@@ -38,6 +38,10 @@ final class ProjectWavs {
     }
     static void export(SiftFolder library, File source, int size, List<Occurrences.Item> items,
         String project, String prefix, StereoLens lens) throws IOException {
+        export(library, source, size, items, project, prefix, lens, Wave.RATE);
+    }
+    static void export(SiftFolder library, File source, int size, List<Occurrences.Item> items,
+        String project, String prefix, StereoLens lens, int rate) throws IOException {
         if (items.isEmpty()) throw new IOException("Select at least one item");
         Uri dir = library.directory(library.directory(library.root, "Projects"), name(project));
         prefix = name(prefix);
@@ -48,8 +52,10 @@ final class ProjectWavs {
         try {
             for (Occurrences.Item item : items) {
                 Peel mix = lens.filters() ? new Peel(Collections.singletonList(item),lens,0,-60) : null;
-                created.add(library.stage(dir, out -> Wave.export(source,item.start,item.end,item.outline(),
-                    size,out,p -> {},mix)));
+                created.add(library.stage(dir,
+                    out
+                    -> Wave.exportAtRate(source, item.start, item.end, item.outline(), size, out,
+                        p -> {}, mix == null ? null : new Peel.Live(mix), rate)));
             }
             for (int i = 0; i < created.size(); i++)
                 created.set(i, library.publish(created.get(i), fileName(prefix, next++)));

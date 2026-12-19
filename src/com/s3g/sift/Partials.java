@@ -367,7 +367,7 @@ final class Partials {
                 next[j] = new Point(channels);
             }
             double[] mag = new double[fft.bins], mix = new double[hop * channels];
-            short[] pcm = new short[mix.length];
+            float[] pcm = new float[mix.length];
             original.seek(from);
             frames.read(mag);
             for (int j = 0; j < prev.length; j++)
@@ -386,13 +386,13 @@ final class Partials {
                 }
                 original.interleaved(pcm, n, channels);
                 for (int i = 0; i < n * channels; i++) {
-                    int raw = pcm[i];
-                    long tone = Math.max(Math.max(-32768, raw - 32767),
-                        Math.min(Math.min(32767, raw + 32768), Math.round(mix[i])));
-                    long bed = raw - tone;
-                    pcm[i] = (short) (mode == Mix.TONES
+                    int raw = Wave.code(pcm[i]);
+                    int tone = Math.max(Math.max(Wave.MIN_CODE, raw - Wave.MAX_CODE),
+                        Math.min(Math.min(Wave.MAX_CODE, raw - Wave.MIN_CODE), Wave.code(mix[i])));
+                    int bed = raw - tone;
+                    pcm[i] = (mode == Mix.TONES
                             ? tone
-                            : mode == Mix.RESIDUE ? bed : tone + Math.round(bedGain * bed));
+                            : mode == Mix.RESIDUE ? bed : tone + Math.round(bedGain * bed)) / 256f;
                 }
                 out.put(pcm, n);
                 progress.update((int) (100L * (pos + offset + n - from) / (to - from)));

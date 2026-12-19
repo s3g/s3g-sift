@@ -11,10 +11,10 @@ public final class EventBedTest {
         if (!ok)
             throw new AssertionError(what);
     }
-    private static short[] read(File wav, int channels, int frames) throws IOException {
+    private static float[] read(File wav, int channels, int frames) throws IOException {
         try (Wave.Reader r = new Wave.Reader(wav)) {
             check(r.count == frames && r.channels == channels, "WAV layout");
-            short[] pcm = new short[frames * channels];
+            float[] pcm = new float[frames * channels];
             check(r.interleaved(pcm, frames, channels) == frames, "full stem");
             return pcm;
         }
@@ -22,7 +22,7 @@ public final class EventBedTest {
     private static void fixture(File dir, int size, int channels) throws Exception {
         check(dir.mkdir(), "fixture directory");
         int n = R * 8 + 177;
-        short[] mix = new short[n * channels];
+        float[] mix = new float[n * channels];
         double[] target = new double[n];
         Random random = new Random(7);
         for (int i = 0; i < n; i++) {
@@ -41,8 +41,8 @@ public final class EventBedTest {
             w.put(mix, n);
         }
         EventBed longWindow = EventBed.separate(dir, index, size, 6, 50, pct -> {});
-        short[] events = read(longWindow.audio(EventBed.EVENTS), channels, n);
-        short[] bed = read(longWindow.audio(EventBed.BED), channels, n);
+        float[] events = read(longWindow.audio(EventBed.EVENTS), channels, n);
+        float[] bed = read(longWindow.audio(EventBed.BED), channels, n);
         for (int i = 0; i < mix.length; i++)
             check(events[i] + bed[i] == mix[i], "sample-exact sum");
         double error = 0, signal = 0, leak = 0;
@@ -77,7 +77,7 @@ public final class EventBedTest {
         }
         check(EventBed.load(dir, n, channels).dir.equals(loaded.dir), "failed render keeps old stems");
         EventBed shorter = EventBed.separate(dir, index, size, 1, 50, pct -> {});
-        short[] shortEvents = read(shorter.audio(EventBed.EVENTS), channels, n);
+        float[] shortEvents = read(shorter.audio(EventBed.EVENTS), channels, n);
         double middle = 0;
         for (int i = (int) (R * 3.6); i < R * 3.9; i++)
             middle += shortEvents[i * channels] * (double) shortEvents[i * channels];
@@ -96,7 +96,7 @@ public final class EventBedTest {
             check(dir.mkdir(), "short directory");
             for (int frames : new int[] {1, 1024, 2048, 8203}) {
                 try (Wave.Writer w = new Wave.Writer(new File(dir, "take.wav"))) {
-                    w.put(new short[frames], frames);
+                    w.put(new float[frames], frames);
                 }
                 EventBed split = EventBed.separate(dir, new File(dir, "search-" + frames), 4096, 30, 100, pct -> {});
                 check(split.items.isEmpty() && Wave.samples(split.audio(EventBed.BED)) == frames,

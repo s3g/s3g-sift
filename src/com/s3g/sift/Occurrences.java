@@ -38,11 +38,14 @@ final class Occurrences {
 
     // Half-dB log magnitudes, stored per native bin and hop. Memory mapping avoids a take-sized Java heap.
     static void writeFrame(OutputStream out, double[] magnitudes, byte[] bytes, int size) throws IOException {
+        encodeFrame(magnitudes, bytes, size);
+        out.write(bytes);
+    }
+    static void encodeFrame(double[] magnitudes, byte[] bytes, int size) {
         double scale = 1 / (32768 * size * .32);
         for (int k = 0; k < bytes.length; k++)
             bytes[k] = (byte) Math.min(
                 255, Math.max(0, 192 + 40 * Math.log10(Math.max(1e-8, magnitudes[k] * scale))));
-        out.write(bytes);
     }
     static void ensureIndex(File audio, File index, int size) throws IOException {
         Spectrum fft = new Spectrum(size);

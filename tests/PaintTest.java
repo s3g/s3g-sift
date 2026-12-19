@@ -123,9 +123,9 @@ public final class PaintTest {
                     Occurrences.find(index, EditorTest.N, size, wand.start, wand.end, wand);
                 check(items.size() >= 2, "wand can find repeats");
                 File clip = TakeEditor.copy(wav, dir, wand.start, wand.end, wand, size);
-                short[] pcm = EditorTest.read(clip);
+                float[] pcm = EditorTest.read(clip);
                 long energy = 0;
-                for (short v : pcm)
+                for (float v : pcm)
                     energy += v * (long) v;
                 check(energy > 10000L * pcm.length, "audible masked export");
                 System.out.println(

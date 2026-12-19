@@ -102,10 +102,10 @@ final class Transforms {
         double max = 0;
         for (int c = 0; c < Wave.channels(impulse); c++)
             try (Wave.Reader ir = new Wave.Reader(impulse, c)) {
-                short[] pcm = new short[Math.min(ir.count, ms * Wave.RATE / 1000)];
+                float[] pcm = new float[Math.min(ir.count, ms * Wave.RATE / 1000)];
                 ir.read(pcm, pcm.length);
                 double power = 0;
-                for (short x : pcm)
+                for (float x : pcm)
                     power += x * (double) x;
                 max = Math.max(max, power);
             }
@@ -456,7 +456,7 @@ final class Transforms {
         Spectrum.Plan fft = new Spectrum.Plan(size);
         double[] kernel = new double[size], kernelIm = new double[size], real = new double[size],
                  imag = new double[size];
-        short[] pcm = new short[Math.max(block, m)];
+        float[] pcm = new float[Math.max(block, m)];
         try (Wave.Reader ir = new Wave.Reader(impulse, channel)) {
             ir.read(pcm, m);
         }
@@ -487,7 +487,7 @@ final class Transforms {
         raw.put(tail, tail.length);
     }
 
-    // Keep headroom through the entire render. Apply one gain only if the result would clip PCM16.
+    // Keep headroom through the entire render. Apply one gain only if the result would clip PCM24.
     private static final class FloatOutput implements Closeable {
         final OutputStream stream;
         final ByteBuffer buffer = ByteBuffer.allocate(32768);
@@ -514,8 +514,8 @@ final class Transforms {
     }
     private static void encode(File[] scratch, int channels, File output, int total, double peak,
         Analysis.Progress progress) throws IOException {
-        double gain = peak > 32767 ? 32767 / peak : 1;
-        short[] pcm = new short[8192 * channels];
+        double gain = peak > Wave.MAX_LEVEL ? Wave.MAX_LEVEL / peak : 1;
+        float[] pcm = new float[8192 * channels];
         ByteBuffer bytes = ByteBuffer.allocate(8192 * 4);
         try (DataInputStream left =
                  new DataInputStream(new BufferedInputStream(new FileInputStream(scratch[0])));
@@ -529,7 +529,7 @@ final class Transforms {
                     (c == 0 ? left : right).readFully(bytes.array(), 0, n * 4);
                     bytes.rewind();
                     for (int i = 0; i < n; i++)
-                        pcm[i * channels + c] = (short) Math.round(bytes.getFloat() * gain);
+                        pcm[i * channels + c] = Wave.quantize(bytes.getFloat() * gain);
                 }
                 out.put(pcm, n);
                 progress.update(88 + (int) (12L * (pos + n) / total));

@@ -22,6 +22,21 @@ final class SpectrumTiles {
             center = from + (group - 1) * hop * .5f;
             data = new byte[bins * columns * (mode == StereoLens.Mode.LEVEL ? 1 : 2)];
         }
+        private Image(Image raw) {
+            bins = raw.bins; columns = raw.columns; from = raw.from; to = raw.to;
+            step = raw.step; center = raw.center; mode = raw.mode;
+            data = raw.data.clone();
+        }
+        Image preview(SpectralTone tone, BooleanSupplier cancelled) {
+            Image image = new Image(this);
+            int stride = mode == StereoLens.Mode.LEVEL ? 1 : 2;
+            SpectralTone.Bins gains = tone.new Bins((bins - 1) * 2);
+            for (int col = 0; col < columns; col++) {
+                if (cancelled.getAsBoolean()) return null;
+                gains.shade(image.data, col * bins * stride, stride, Math.round(center + col * (float)step));
+            }
+            return image;
+        }
         boolean covers(SpectrumViewRange view, int width, int hop) {
             return view.from >= from && view.to <= to && step == hop * grouping(view, width, hop);
         }

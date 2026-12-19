@@ -119,7 +119,13 @@ final class RecorderDisplay extends View {
         c.drawRect(margin, divider, right, divider + u, paint);
         int at = mic ? (rec ? app.mic.frames : 0) : position;
         String role, value, detail;
-        if (app.page == Controls.Page.SELECT && app.tool == SiftActivity.Tool.PARTIAL) {
+        if (app.compose.brush != null) {
+            GainBrush b = app.compose.brush;
+            role = "DETAIL EDIT";
+            value = b.listen.name();
+            detail =
+                String.format(Locale.US, "%d strokes · %.1f ms step", b.strokes.size(), b.fft / 8 / 48.0);
+        } else if (app.page == Controls.Page.SELECT && app.tool == SiftActivity.Tool.PARTIAL) {
             role = "TONAL PARTIALS";
             int n = app.trackedSelection() ? app.partials.tracks.size() : 0;
             value = n == 0 ? "TAP A RIDGE" : n + (n == 1 ? " PARTIAL" : " PARTIALS");
@@ -136,6 +142,16 @@ final class RecorderDisplay extends View {
             detail = "Check items for export";
         } else
             switch (app.page) {
+                case ARRANGE:
+                    Arrangement a = app.compose.scene;
+                    Arrangement.Clip clip = a == null ? null : a.current();
+                    role = "ARRANGEMENT";
+                    value = clip == null ? "NO CLIPS" : "CLIP " + (a.selected + 1) + "/" + a.clips.size();
+                    detail = clip == null
+                        ? "Select a sound, then Lift"
+                        : String.format(Locale.US, "%.3f s · %+d %s · %+d dB", clip.at / (double) Wave.RATE,
+                            clip.pitched ? clip.semis : clip.hz, clip.pitched ? "st" : "Hz", clip.gain);
+                    break;
                 case TAKES:
                     role = "LIBRARY";
                     value = app.savedTakes.length + (app.savedTakes.length == 1 ? " TAKE" : " TAKES");
@@ -143,6 +159,7 @@ final class RecorderDisplay extends View {
                                               : app.take.getName().contains(" import ")
                             ? "Imported WAV"
                             : app.take.getName().endsWith(" canvas") ? "Extracted canvas" : "Saved recording";
+                    if (app.takeBits > 0 && app.take != null) detail += " · " + app.takeBits + "-bit";
                     break;
                 case SELECT:
                     role = "SELECTION TOOL";
@@ -219,13 +236,14 @@ final class RecorderDisplay extends View {
         float digitScale = Math.min((mid - margin - 15 * u) / 106, h * .25f / 31);
         digitalTime(c, at, margin + u, h * .37f, digitScale);
         label(c, value, mid, h * .55f, 23 * u, INK, right - mid, true);
-        String left = mic ? (rec ? "48 kHz · mono" : "2 s pre-roll") : "OF  " + SiftActivity.time(app.frames);
+        String left =
+            mic ? (rec ? "48 kHz · 24-bit WAV" : "2 s pre-roll") : "OF  " + SiftActivity.time(app.timeline());
         label(c, left, margin, h * .735f, 11 * u, SECONDARY, mid - margin, false);
         label(c, detail, mid, h * .72f, 11 * u, INK, right - mid, false);
         float y = h * .80f;
         paint.setColor(GHOST);
         c.drawRect(margin, y, right, y + u, paint);
-        int peak = app.meterPeak();
+        float peak = app.meterPeak();
         double db = peak > 0 ? 20 * Math.log10(peak / 32768.0) : -100;
         int lit = (int) Math.round(28 * Math.max(0, Math.min(1, (db + 60) / 60)));
         String meter = mic ? "IN" : app.playing() ? "OUT" : "SRC";

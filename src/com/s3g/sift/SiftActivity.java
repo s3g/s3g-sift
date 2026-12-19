@@ -35,7 +35,10 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     WifiShare wifiShare;
     private boolean wifiStarting;
     private int wifiGeneration;
-    private static final int WIFI = 4;
+    private static final int WIFI = 4, ARRANGEMENT = 5;
+    void exportArrangement() {
+        projectExport(ARRANGEMENT);
+    }
     private SiftFolder.Entry browserImport;
     private int afterFolder;
     private static final int GROUP = 1, FULL_BED = 2, SINGLE = 3;
@@ -52,7 +55,17 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     File[] savedTakes = new File[0];
     Controls.Page page = Controls.Page.SELECT;
     boolean reviewing, sceneMode;
-    int channels = 1;
+    int channels = 1, takeBits, captureRate = Wave.RATE;
+    private int exportRate = Wave.RATE;
+    boolean originalSpeed = true;
+    int wavRate() {
+        return originalSpeed ? captureRate : Wave.RATE;
+    }
+    void toggleWavRate() {
+        originalSpeed = !originalSpeed;
+        refresh();
+    }
+
     boolean aboutOpen;
     boolean processJob, clipboardIR;
     private volatile boolean cancelProcess;
@@ -82,7 +95,54 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     Partials partials;
     boolean addPartials, harmonicFamily;
     int harmonicCents = 35;
-    enum WorkPanel { NONE, LENS, PEEL }
+    enum WorkPanel { NONE, LENS, PEEL, TONE, PASTE, EDGES, BRUSH }
+    final Composition compose = new Composition(this);
+    interface CompositionJob {
+        void run() throws Exception;
+    }
+    void compositionJob(CompositionJob job) {
+        worker.execute(() -> {
+            try {
+                job.run();
+            } catch (Exception e) {
+                taskError(e);
+            }
+        });
+    }
+    boolean compositionVisible() {
+        return visible && !isFinishing() && !isDestroyed();
+    }
+    int timeline() {
+        return compose.arranging() ? compose.length() : frames;
+    }
+    void playComposition(File audio, int first, int last, boolean repeat) {
+        int at = cursor >= first && cursor < last ? cursor : first;
+        player = new Audition(
+            audio, at - first, last - first, null, fftSize(), monitorGain(), (which, error) -> ui.post(() -> {
+                if (player != which)
+                    return;
+                player = null;
+                cursor = first;
+                if (error != null)
+                    notice(error);
+                refresh();
+            }));
+        player.repeatPreview = repeat;
+        player.start();
+        refresh();
+    }
+    void applyBrush() {
+        if (!ready() || compose.brush == null || compose.brush.strokes.isEmpty())
+            return;
+        GainBrush b = compose.brush.snapshot();
+        closeWorkPanel();
+        edit(TakeEditor.Op.PAINT, null, null, b.from, b.to,
+            (source, output) -> b.render(source, output, 0, b.total, GainBrush.Listen.EDITED));
+    }
+    TimeEdges edges;
+    ClipboardPlacement placement;
+    SpectralTone tone;
+    SpectralTone.Control toneControl = SpectralTone.Control.EXPOSURE;
     WorkPanel workPanel = WorkPanel.NONE;
     boolean lensFromPeel;
     boolean peeling() { return workPanel == WorkPanel.PEEL || workPanel == WorkPanel.LENS && lensFromPeel; }
@@ -92,6 +152,21 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     TakeLibrary library;
     TakeBrowser browser;
     Tool tool = Tool.TIME;
+    int selectionFFT;
+    boolean detailSelection() {
+        return selectionFFT != 0 && page == Controls.Page.SELECT && (tool == Tool.BRUSH || tool == Tool.WAND);
+    }
+    void selectGrid() {
+        compose.choose("Selection grid",
+            new String[] {"Take analysis grid", "Detail · 512", "Detail · 1024", "Detail · 2048",
+                "Detail · 4096", "Detail · 8192"},
+            i -> {
+                selectionFFT = i == 0 ? 0 : 256 << i;
+                getPreferences(MODE_PRIVATE).edit().putInt("selectionFFT", selectionFFT).apply();
+                field.resolutionChanged();
+                refresh();
+            });
+    }
     int brushRadius, floorDb, lowHz, highHz;
     int wandReach, wandSpread;
     boolean wandAuto;
@@ -114,6 +189,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         for (Transforms.Effect e : Transforms.Effect.values())
             processValues[e.ordinal()] = e.initial;
         autoListen = getPreferences(MODE_PRIVATE).getBoolean("autoListen", true);
+        selectionFFT = getPreferences(MODE_PRIVATE).getInt("selectionFFT", 0);
         rawMic = getPreferences(MODE_PRIVATE).getBoolean("rawMic", false);
         SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         displayOverlap =
@@ -156,6 +232,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         setContentView(base);
         if (state != null && state.containsKey("exportFile")) {
             exportFile = new File(state.getString("exportFile"));
+            exportRate = state.getInt("exportRate", Wave.RATE);
             exportFFT = state.getInt("exportFFT", Spectrum.N);
             exportLens = new StereoLens(StereoLens.Mode.valueOf(state.getString("exportLens", "LEVEL")),
                 state.getInt("exportLensLow",0),state.getInt("exportLensHigh",100));
@@ -204,6 +281,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             b.putString("importUri", pendingImport.toString());
         if (exportFile != null) {
             b.putString("exportFile", exportFile.getPath());
+            b.putInt("exportRate", exportRate);
             b.putInt("exportFFT", exportFFT);
             b.putString("exportLens",exportLens.mode.name());
             b.putInt("exportLensLow",exportLens.low);
@@ -351,7 +429,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         return player != null;
     }
     int playFrame() {
-        return player == null ? cursor : Math.min(frames, player.position);
+        return player == null
+            ? cursor
+            : Math.min(timeline(), player.position + (compose.active() ? compose.offset : 0));
     }
 
     void arm() {
@@ -381,6 +461,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             return;
         }
         stopAudio();
+        if (workPanel != WorkPanel.NONE) closeWorkPanel();
         mic = new Mic(this, Takes.next(root), immediately, rawMic, (saved, error) -> ui.post(() -> {
             mic = null;
             closingMic = false;
@@ -517,11 +598,15 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     }
 
     void showEditorDialog(SiftPopup dialog) {
+        showEditorDialog(dialog, null);
+    }
+    void showEditorDialog(SiftPopup dialog, Runnable onClose) {
         parameterDialog = dialog;
         lockModalPanel(true);
         dialog.setOnDismissListener(d -> {
             if (parameterDialog == dialog) {
                 parameterDialog = null;
+                if (onClose != null) onClose.run();
                 lockModalPanel(false);
                 refresh();
             }
@@ -711,12 +796,24 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     void navigate(Controls.Page next) {
         if (page == next && !reviewing && !toolSettings && !aboutOpen && !separating && workPanel == WorkPanel.NONE)
             return;
+        if (compose.arranging() || next == Controls.Page.ARRANGE) {
+            stopAudio();
+            compose.invalidate();
+        }
         closeWorkPanel();
         toolSettings = false;
         reviewing = false;
         aboutOpen = false;
         separating = false;
+        boolean oldGrid = detailSelection();
         page = next;
+        if (oldGrid != detailSelection())
+            field.resolutionChanged();
+        if (next == Controls.Page.ARRANGE) {
+            compose.loopFrom = start;
+            compose.loopTo = end;
+        }
+        field.arrangeExtent();
         if (page == Controls.Page.TAKES) {
             savedTakes = library.active();
             takePage = Math.max(0, Arrays.asList(savedTakes).indexOf(take)) / Controls.TAKES_PER_PAGE;
@@ -744,7 +841,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     boolean closingCapture() {
         return closingMic;
     }
-    int meterPeak() {
+    float meterPeak() {
         return mic != null ? mic.peak : player != null ? player.outputPeak : levels != null ? levels.peak : 0;
     }
     void configureTool(boolean open) {
@@ -854,6 +951,15 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         selectedLayer = 0;
         reviewing = separating = toolSettings = false;
         workPanel = next;
+        if (next == WorkPanel.EDGES) {
+            edges = new TimeEdges(frames, end > start ? start : 0, end > start ? end : frames);
+            cursor = edges.from;
+        }
+        if (next == WorkPanel.TONE) {
+            tone = new SpectralTone(end > start ? start : 0, end > start ? end : frames, frames, selection);
+            toneControl = SpectralTone.Control.EXPOSURE;
+            cursor = tone.from;
+        }
         if (next == WorkPanel.PEEL) cursor = 0;
         refresh();
     }
@@ -865,7 +971,12 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         } else closeWorkPanel();
     }
     void closeWorkPanel() {
-        if (peeling()) stopAudio();
+        if (compose.brush != null)
+            compose.leave();
+        if (peeling() || tone != null || edges != null) stopAudio();
+        tone = null;
+        placement = null;
+        edges = null;
         lensFromPeel = false;
         workPanel = WorkPanel.NONE;
         refresh();
@@ -875,7 +986,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         boolean changed = mode != lens.mode;
         lens = new StereoLens(mode,low,high);
         if (changed) field.resolutionChanged();
-        if (player != null && player.peel == null && selectedLayer == 0 && end > start && mode != StereoLens.Mode.LEVEL) {
+        if (player != null && player.mix == null && selectedLayer == 0 && end > start && mode != StereoLens.Mode.LEVEL) {
             stopAudio();
             audition();
         } else updateLiveMix(false);
@@ -909,12 +1020,13 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         return new Peel(Collections.singletonList(new Occurrences.Item(first,last,shape,true)),lens,0,-60);
     }
     private void updateLiveMix(boolean regroup) {
-        if (player == null || player.peel == null) return;
+        if (player == null || !(player.mix instanceof Peel.Live)) return;
+        Peel.Live live = (Peel.Live) player.mix;
         if (peeling()) {
-            player.peel.mix = regroup ? new Peel(group,lens,matchDb,remainderDb)
-                : new Peel(player.peel.mix,lens,matchDb,remainderDb);
+            live.mix = regroup ? new Peel(group,lens,matchDb,remainderDb)
+                : new Peel(live.mix,lens,matchDb,remainderDb);
         } else {
-            player.peel.mix = new Peel(player.peel.mix,lens,0,-60);
+            live.mix = new Peel(live.mix,lens,0,-60);
         }
     }
     void peelLevel(boolean matches, int db) {
@@ -925,7 +1037,21 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     }
     void applyPeel() {
         if (ready() && exactSearch != null)
-            renderAudio(null,null,null,new Peel(group,lens,matchDb,remainderDb));
+            renderAudio(null,null,null,new Peel(group,lens,matchDb,remainderDb),null);
+    }
+    void toneValue(int value) {
+        if (tone == null || !ready()) return;
+        value = Math.max(-toneControl.limit, Math.min(toneControl.limit, value));
+        if (value == tone.settings.get(toneControl)) return;
+        tone.settings = tone.settings.with(toneControl, value);
+        refresh();
+    }
+    void applyTone() {
+        if (tone != null && ready() && !tone.settings.neutral && !tone.bypass) {
+            SpectralTone render = tone.snapshot();
+            closeWorkPanel();
+            renderAudio(null, null, null, null, render);
+        }
     }
     void familyTolerance() {
         EditDialogs.number(this,"Harmonic tolerance (cents)",5,150,harmonicCents,n -> {
@@ -1025,21 +1151,26 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         boolean wand = tool == Tool.WAND, gate = brushGate, auto = wandAuto;
         int spread = wandSpread;
         File wav = source(), index = new File(layerDir, Occurrences.INDEX);
-        int size = fftSize(), samples = frames, lo = lowHz, hi = highHz, db = floorDb;
+        boolean detailed = detailSelection();
+        int size = detailed ? selectionFFT : fftSize(), samples = frames, lo = lowHz, hi = highHz,
+            db = floorDb;
         SpectralRegion prior = selection;
         SpectralPaint.Blend mode = blend();
         task = wand ? "Selecting connected cells…" : "Painting selection…";
         refresh();
         worker.execute(() -> {
-            try {
-                Occurrences.ensureIndex(wav, index, size);
-                SpectralPaint paint = new SpectralPaint(index, samples, size, lo, hi, db);
+            try (Wave.Reader reader = detailed ? new Wave.Reader(wav) : null;
+                 Spectrum.Pair pair = detailed ? new Spectrum.Pair(reader, new Spectrum(size)) : null) {
+                if (!detailed)
+                    Occurrences.ensureIndex(wav, index, size);
+                SpectralPaint paint = detailed ? new SpectralPaint(pair, lo, hi, db)
+                                               : new SpectralPaint(index, samples, size, lo, hi, db);
                 SpectralPaint.WandSelection picked = wand
                     ? paint.wand(times[0], heights[0], view, timeRadius, bandRadius, auto, spread)
                     : null;
                 BitSet stroke = picked != null
                     ? picked.cells
-                    : paint.brush(times, heights, Math.max(timeRadius, size / 2), bandRadius, gate);
+                    : paint.brush(times, heights, Math.max(timeRadius, paint.hop), bandRadius, gate);
                 SpectralRegion region = paint.combine(stroke, prior, mode);
                 ui.post(() -> {
                     task = "";
@@ -1077,9 +1208,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         refresh();
     }
     void renderAudio(Transforms.Effect process, Partials tones, Partials.Mix mode) {
-        renderAudio(process,tones,mode,null);
+        renderAudio(process,tones,mode,null,null);
     }
-    private void renderAudio(Transforms.Effect process, Partials tones, Partials.Mix mode, Peel peel) {
+    private void renderAudio(Transforms.Effect process, Partials tones, Partials.Mix mode, Peel peel, SpectralTone grading) {
         if (!ready())
             return;
         stopAudio();
@@ -1091,8 +1222,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         final int backgroundDb = bedDb;
         if (tones != null)
             kind = mode.label + (mode == Partials.Mix.FOREGROUND ? " " + backgroundDb + " dB " : " ");
-        final String label = peel == null ? kind.trim() : "Spectral peel";
-        boolean rendering = transform || tones != null || peel != null;
+        final String label = grading != null ? "Spectral tone" : peel != null ? "Spectral peel" : kind.trim();
+        boolean rendering = transform || tones != null || peel != null || grading != null;
         File parent = take, previous = working, dry = source(), wav = tones == null ? audioFile() : dry;
         File target = rendering ? parent : new File(root, Takes.next(root).getName() + " canvas");
         final int tail = process == Transforms.Effect.ACCUMULATE ? tailMs : 0, originalLength = frames;
@@ -1127,8 +1258,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     throw new IOException("Edited take exceeds 15 minutes");
                 if (root.getUsableSpace()
                     < Math.max(Wave.channels(wav), impulse == null ? 1 : Wave.channels(impulse))
-                            * (10L * finalLength + 2L * total
-                                + (transform && !directInput ? 2L * inputLength : 0))
+                            * (15L * finalLength + 3L * total
+                                + (transform && !directInput ? 3L * inputLength : 0))
                         + 2 * 1024 * 1024)
                     throw new IOException("Insufficient space for this canvas and its layers");
                 if (!stage.mkdir())
@@ -1150,7 +1281,11 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                         });
                     }
                 };
-                if (peel != null) {
+                if (grading != null) {
+                    try (OutputStream out = new BufferedOutputStream(new FileOutputStream(wet))) {
+                        Wave.exportMixed(dry, first, last, null, size, out, p -> progress.update(p * 65 / 100), grading);
+                    }
+                } else if (peel != null) {
                     try (OutputStream out = new BufferedOutputStream(new FileOutputStream(wet))) {
                         Wave.export(dry,0,originalLength,null,size,out,p -> progress.update(p * 65 / 100),peel);
                     }
@@ -1176,7 +1311,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     if (transform && !directInput)
                         java.nio.file.Files.delete(input.toPath());
                     int affectedEnd = overlay ? Math.min(originalLength, first + total) : last;
-                    if (peel == null)
+                    if (peel == null && grading == null)
                         TakeEditor.adjustMarks(refs, regions, first, affectedEnd, overlay ? 0 : total - inputLength);
                     Takes.saveMarks(stage, refs);
                 }
@@ -1190,8 +1325,10 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                 if (rendering) {
                     TakeEditor.label(stage, label);
                     TakeEditor.commit(parent, stage, previous);
-                } else
+                } else {
+                    WavImport.saveRate(stage, WavImport.loadRate(parent));
                     Takes.move(stage, target);
+                }
                 ui.post(() -> {
                     processJob = false;
                     task = "";
@@ -1200,7 +1337,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     toolSettings = false;
                     openTake(target);
                     page = Controls.Page.EDIT;
-                    if (rendering)
+                    if (grading != null && grading.region != null) select(grading.region);
+                    else if (rendering && (grading == null || first != 0 || last != originalLength))
                         select(first, first + total);
                     notice(rendering ? label + " applied · draft" : "Selection opened as a new canvas");
                 });
@@ -1223,7 +1361,13 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     private void openTake(File dir) {
         shareTake(dir);
         stopAudio();
+        compose.reset();
+        compose.scene = null;
+        compose.loopFrom = compose.loopTo = 0;
         partials = null;
+        tone = null;
+        placement = null;
+        edges = null;
         workPanel = WorkPanel.NONE;
         lens = StereoLens.OFF;
         take = dir;
@@ -1248,9 +1392,13 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         result = null;
         frames = 0;
         channels = 1;
+        takeBits = 0;
+        captureRate = Wave.RATE;
         try (Wave.Reader reader = new Wave.Reader(new File(version, "take.wav"))) {
             frames = reader.count;
             channels = reader.channels;
+            takeBits = reader.bits;
+            captureRate = WavImport.loadRate(dir);
             eventBed = EventBed.load(version, frames, channels);
             ambienceSeconds = eventBed == null ? EventBed.DEFAULT_SECONDS : eventBed.seconds;
             eventSensitivity = eventBed == null ? EventBed.DEFAULT_SENSITIVITY : eventBed.sensitivity;
@@ -1259,7 +1407,12 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         } catch (IOException e) {
             notice(e.getMessage());
         }
-        field.showTake(frames);
+        try {
+            compose.load(version, frames);
+        } catch (IOException e) {
+            notice("Arrangement · " + e.getMessage());
+        }
+        field.showTake(timeline());
         status = (working.equals(take) ? "Original" : "Edited take") + " · 48 kHz "
             + (channels == 2 ? "linked stereo" : "mono");
         if (!meterWorker.isShutdown())
@@ -1298,7 +1451,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             File output = new File(version, "layers-" + UUID.randomUUID());
             File previous = Takes.layers(version);
             try {
-                long required = new File(version, "take.wav").length() * 4 + 2L * 1024 * 1024;
+                File audio = new File(version, "take.wav");
+                long required = 12L * Wave.samples(audio) * Wave.channels(audio) + 2L * 1024 * 1024;
                 if (dir.getUsableSpace() < required)
                     throw new IOException("Insufficient space for three WAV layers");
                 if (!output.mkdir())
@@ -1376,7 +1530,10 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         if (next == tool)
             return;
         stopAudio();
+        boolean oldGrid = detailSelection();
         tool = next;
+        if (oldGrid != detailSelection())
+            field.resolutionChanged();
         refresh();
     }
     void whole() {
@@ -1542,6 +1699,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         refresh();
     }
     void stopAudio() {
+        compose.cancelPlay();
         if (player != null) {
             cursor = playFrame();
             Audition old = player;
@@ -1556,13 +1714,24 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     }
     void transportStop() {
         stopAudio();
-        cursor = peeling() ? 0 : end > start ? start : 0;
+        cursor = edges != null ? edges.from : peeling() ? 0 : end > start ? start : 0;
         refresh();
     }
     void seekTransport(int position) {
         if (mic != null || take == null)
             return;
-        int at = Math.max(0, Math.min(frames, position));
+        int at = Math.max(0, Math.min(timeline(), position));
+        if (compose.active()) {
+            cursor = at;
+            refresh();
+            return;
+        }
+        if (edges != null) {
+            cursor = Math.max(edges.from, Math.min(edges.to - 1, at));
+            refresh();
+            return;
+        }
+        if (tone != null) at = Math.max(tone.from, Math.min(tone.to - 1, at));
         if (!peeling() && end > start && (at < start || at >= end)) {
             selection = null;
             start = end = 0;
@@ -1591,7 +1760,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     }
     String levelReadout() {
         if (mic != null)
-            return "Input peak " + Wave.dbfs(mic.peak) + " dBFS";
+            return mic.ready ? mic.input + " · " + Wave.dbfs(mic.peak) + " dBFS" : mic.input;
         if (player != null)
             return (player.route.isEmpty() ? "Playback" : player.route) + "  ·  output peak "
                 + Wave.dbfs(player.outputPeak) + " dBFS";
@@ -1602,6 +1771,10 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         return "Source peak " + Wave.dbfs(levels.peak) + "  ·  RMS " + Wave.dbfs(levels.rms) + " dBFS";
     }
     private void audition() {
+        if (compose.active()) {
+            compose.play();
+            return;
+        }
         if (take == null || mic != null)
             return;
         boolean peeling = peeling() && exactSearch != null;
@@ -1609,14 +1782,16 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         Peel mix = peeling ? new Peel(group,lens,matchDb,remainderDb)
             : lens.mode != StereoLens.Mode.LEVEL && selectedLayer == 0 && end > start
                 ? selectedMix(start,end,selection,lens) : null;
+        if (edges != null) { first = edges.from; limit = edges.to; mix = null; }
         if (cursor < first || cursor >= limit)
             cursor = first;
+        SpectralStream.Source preview = tone != null ? tone : mix == null ? null : new Peel.Live(mix);
         player = new Audition(
-            audioFile(), cursor, limit, selection, fftSize(), monitorGain(), mix == null ? null : new Peel.Live(mix), (which, error) -> ui.post(() -> {
+            audioFile(), cursor, limit, edges == null ? selection : null, fftSize(), monitorGain(), preview, edges, (which, error) -> ui.post(() -> {
                 if (player != which)
                     return;
                 player = null;
-                cursor = peeling ? 0 : end > start ? start : 0;
+                cursor = edges != null ? edges.from : peeling ? 0 : end > start ? start : 0;
                 if (error != null)
                     notice(error);
                 refresh();
@@ -1731,7 +1906,11 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         ArrayList<Occurrences.Item> included = new ArrayList<>();
         int which = fullBed ? EventBed.BED : kind == GROUP && eventGroup() ? EventBed.EVENTS : selectedLayer;
         File wav = which >= EventBed.EVENTS ? eventBed.audio(which) : audioFile();
-        if (fullBed)
+        if (kind == ARRANGEMENT) {
+            if (compose.scene == null || compose.scene.clips.isEmpty())
+                return;
+            included.add(new Occurrences.Item(0, compose.scene.frames(), null, false));
+        } else if (fullBed)
             included.add(new Occurrences.Item(0, frames, null, false));
         else if (kind == SINGLE)
             included.add(new Occurrences.Item(end > start ? start : 0, end > start ? end : frames, selection, false));
@@ -1742,9 +1921,10 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             notice("Check at least one item in Review");
             return;
         }
-        SiftPopup dialog =
-            new SiftPopup(this, "Export " + included.size() + (included.size() == 1 ? " WAV · " : " WAVs · ") + Controls.LAYERS[which],
-                SiftFolder.PATH + "/Projects/Project/Prefix-001.wav");
+        SiftPopup dialog = new SiftPopup(this,
+            "Export " + included.size() + (included.size() == 1 ? " WAV · " : " WAVs · ")
+                + (kind == ARRANGEMENT ? "Arrangement" : Controls.LAYERS[which]),
+            SiftFolder.PATH + "/Projects/Project/Prefix-001.wav");
         LinearLayout form = dialog.form();
         EditText project = nameField(
             form, "Project folder", getPreferences(MODE_PRIVATE).getString("project", "Field recordings"));
@@ -1766,7 +1946,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                 return;
             }
             dialog.dismiss();
-            saveGroup(wav, included, folder, base, fullBed, which == 0 && (kind == GROUP || end > start) ? lens : StereoLens.OFF);
+            saveGroup(wav, included, folder, base, fullBed, kind == ARRANGEMENT ? compose.scene.copy() : null,
+                kind != ARRANGEMENT && which == 0 && (kind == GROUP || end > start) ? lens : StereoLens.OFF);
         });
         showEditorDialog(dialog);
     }
@@ -1780,15 +1961,22 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         form.addView(field);
         return field;
     }
-    private void saveGroup(File wav, List<Occurrences.Item> included, String folder, String prefix, boolean fullBed, StereoLens range) {
+    private void saveGroup(File wav, List<Occurrences.Item> included, String folder, String prefix,
+        boolean fullBed, Arrangement arrangement, StereoLens range) {
         if (mic != null || !task.isEmpty() || shared == null) return;
         SiftFolder destination = shared;
-        int size = fftSize();
+        int size = fftSize(), rate = wavRate();
         task = "Exporting " + included.size() + " WAVs…";
         refresh();
         worker.execute(() -> {
+            File mix = null;
             try {
-                ProjectWavs.export(destination, wav, size, included, folder, prefix,range);
+                if (arrangement != null) {
+                    mix = File.createTempFile("arranged-", ".wav", getCacheDir());
+                    arrangement.render(mix, 0, arrangement.frames(), false, size);
+                }
+                ProjectWavs.export(
+                    destination, mix == null ? wav : mix, size, included, folder, prefix, range, rate);
                 getPreferences(MODE_PRIVATE)
                     .edit()
                     .putString("project", folder)
@@ -1801,6 +1989,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                 });
             } catch (Exception ex) {
                 taskError(ex);
+            } finally {
+                if (mix != null)
+                    mix.delete();
             }
         });
     }
@@ -1846,12 +2037,124 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             }
         });
     }
+    void edgeRange(int a, int b) {
+        if (edges == null || !ready()) return;
+        stopAudio();
+        edges.range(a,b);
+        cursor = edges.from;
+        refresh();
+    }
+    void edgeParameter(boolean head) {
+        TimeEdges e = edges;
+        if (e == null) return;
+        // Keep a sub-millisecond final endpoint reachable, including on very short takes.
+        int perMs = Wave.RATE / 1000;
+        int max = (e.total + perMs - 1) / perMs;
+        EditDialogs.number(this, head ? "Start (ms)" : "End (ms)", 0, max,
+            Math.round((head ? e.from : e.to) / (float)perMs), ms -> {
+                if (edges != e) return;
+                if (head) edgeRange(Math.min(e.to-1, ms*perMs), e.to);
+                else edgeRange(e.from, Math.max(e.from+1, Math.min(e.total, ms*perMs)));
+            });
+    }
+    void edgeFadeFrames(boolean head, int frames) {
+        if (edges == null || !ready()) return;
+        stopAudio();
+        int n = Math.max(0, Math.min(edges.to-edges.from, frames));
+        if (head) edges.fadeIn = n; else edges.fadeOut = n;
+        cursor = edges.from;
+        refresh();
+    }
+    void fadeParameter(boolean head) {
+        TimeEdges e = edges;
+        if (e == null) return;
+        int framesPerMs = Wave.RATE / 1000;
+        int length = head ? e.inLength() : e.outLength();
+        int maxMs = (e.to-e.from+framesPerMs-1)/framesPerMs;
+        EditDialogs.number(this, head ? "Fade in (ms)" : "Fade out (ms)", 0, maxMs,
+            (length+framesPerMs-1)/framesPerMs, ms -> {
+                if (edges != e) return;
+                edgeFadeFrames(head, ms*framesPerMs);
+            });
+    }
+    void applyEdges() {
+        if (edges == null || !ready() || !edges.changes()) return;
+        TimeEdges edit = edges.snapshot();
+        closeWorkPanel();
+        edit(TakeEditor.Op.EDGES, null, edit);
+    }
+    void openPaste() {
+        if (!ready() || clipboard == null || selectedLayer != 0) return;
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        try {
+            int length = Wave.samples(clipboard);
+            int origin = prefs.getInt("clipOrigin", -1);
+            int anchor = prefs.getInt("clipAnchorHz", 1000);
+            placement = new ClipboardPlacement(origin, length, prefs.getInt("clipLowHz", 0),
+                prefs.getInt("clipHighHz", ClipboardPlacement.NYQUIST), anchor, cursor, TakeEditor.spectralClip(clipboard));
+            openWorkPanel(WorkPanel.PASTE);
+        } catch (IOException e) { notice("Cannot open clipboard · " + e.getMessage()); }
+    }
+    void pasteAt(int frame, int anchorHz) {
+        if (placement == null || !ready()) return;
+        placement.place(frame, anchorHz);
+        refresh();
+    }
+    void pasteParameter(boolean time) {
+        ClipboardPlacement p = placement;
+        if (p == null) return;
+        if (time) {
+            int maxMs = (Wave.MAX_SAMPLES - p.length) / (Wave.RATE / 1000);
+            EditDialogs.number(this, "Start (ms)", 0, maxMs, Math.min(maxMs, Math.round(p.at / 48f)),
+                ms -> pasteAt(ms * (Wave.RATE / 1000), p.anchorHz + p.shiftHz));
+        } else {
+            EditDialogs.number(this, "Frequency offset (Hz)", -p.anchorHz, ClipboardPlacement.NYQUIST - p.anchorHz,
+                p.shiftHz, hz -> pasteAt(p.at, p.anchorHz + hz));
+        }
+    }
+    void applyPaste() {
+        ClipboardPlacement p = placement;
+        if (!ready() || p == null || !p.fits(frames)) return;
+        closeWorkPanel();
+        edit(TakeEditor.Op.PASTE, p, null);
+    }
     void edit(TakeEditor.Op op) {
-        if (!ready() || selectedLayer != 0 || (op == TakeEditor.Op.PASTE ? clipboard == null : end <= start))
+        if (op == TakeEditor.Op.PASTE) openPaste();
+        else edit(op, null, null);
+    }
+    private void edit(TakeEditor.Op op, ClipboardPlacement target, TimeEdges edgeEdit) {
+        int from = edgeEdit != null ? edgeEdit.from : target == null ? start : target.at;
+        int to = edgeEdit != null ? edgeEdit.to : target == null ? end : target.at;
+        edit(op, target, edgeEdit, from, to, null);
+    }
+    interface AudioEdit {
+        void render(File source, File output) throws IOException;
+    }
+    void applyStereo(StereoField field) {
+        edit(TakeEditor.Op.STEREO, null, null, field.from, field.to, field::render);
+    }
+    void previewStereo(int at, int limit, StereoField field) {
+        stopAudio();
+        player = new Audition(source(), at, limit, null, fftSize(), monitorGain(), null, null, field,
+            (which, error) -> ui.post(() -> {
+                if (player != which) return;
+                player = null;
+                cursor = at;
+                if (error != null) notice(error);
+                refresh();
+            }));
+        player.start();
+        refresh();
+    }
+    private void edit(TakeEditor.Op op, ClipboardPlacement target, TimeEdges edgeEdit,
+        int first, int last, AudioEdit render) {
+        if (!ready() || selectedLayer != 0
+            || (render == null
+                && (op == TakeEditor.Op.PASTE ? clipboard == null
+                                              : op == TakeEditor.Op.EDGES ? edgeEdit == null : end <= start)))
             return;
         stopAudio();
-        final int first = op == TakeEditor.Op.PASTE ? cursor : start,
-                  last = op == TakeEditor.Op.PASTE ? cursor : end, size = fftSize();
+        final int size = fftSize();
         final SpectralRegion shape = selection;
         File rootTake = take, previous = working, wav = source(), oldClip = clipboard;
         int[] refs = result.requested == null ? Takes.marks(working) : result.requested.clone();
@@ -1869,17 +2172,25 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     if (!stage.mkdir())
                         throw new IOException("Cannot create edit revision");
                     File audio = new File(stage, "take.wav");
-                    TakeEditor.render(wav, audio, op, first, last, shape, oldClip, size);
+                    if (render != null)
+                        render.render(wav, audio);
+                    else if (edgeEdit != null)
+                        edgeEdit.render(wav, audio);
+                    else if (target != null)
+                        TakeEditor.paste(wav, audio, oldClip, first, target.shiftHz, target.mix, size);
+                    else
+                        TakeEditor.render(wav, audio, op, first, last, shape, null, size);
                     int until = last, shift = 0;
                     if (op == TakeEditor.Op.PASTE) {
                         int added = Wave.samples(oldClip);
-                        if (TakeEditor.spectralClip(oldClip))
+                        if (target.mix)
                             until = first + added;
                         else
                             shift = added;
                     } else if (op == TakeEditor.Op.CUT && shape == null)
                         shift = first - last;
-                    TakeEditor.adjustMarks(refs, shapes, first, until, shift);
+                    if (edgeEdit != null) edgeEdit.trimMarks(refs, shapes);
+                    else if (op != TakeEditor.Op.STEREO) TakeEditor.adjustMarks(refs, shapes, first, until, shift);
                     Takes.saveMarks(stage, refs);
                     File layers = new File(stage, "layers-" + UUID.randomUUID());
                     if (!layers.mkdir())
@@ -1887,12 +2198,22 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     Analysis.run(audio, layers, refs, shapes, size, models, percent -> {});
                     Takes.publish(stage, layers);
                 }
-                if (newClip != null
-                    && !getPreferences(MODE_PRIVATE).edit().putString("clip", newClip.getName()).commit())
-                    throw new IOException("Could not save clipboard");
+                if (newClip != null) {
+                    int anchor = ClipboardPlacement.anchor(newClip, shape, size);
+                    int lowHz = shape == null ? 0 : (int)Math.floor(SpectralRegion.hzForHeight(shape.low));
+                    int highHz = shape == null ? ClipboardPlacement.NYQUIST : (int)Math.ceil(SpectralRegion.hzForHeight(shape.high));
+                    if (!getPreferences(MODE_PRIVATE).edit().putString("clip", newClip.getName())
+                            .putInt("clipOrigin", first).putInt("clipAnchorHz", anchor)
+                            .putInt("clipLowHz", lowHz).putInt("clipHighHz", highHz).commit())
+                        throw new IOException("Could not save clipboard");
+                }
                 if (stage != null) {
                     TakeEditor.label(stage,
-                        op == TakeEditor.Op.REMOVE ? "Erase" : op == TakeEditor.Op.CUT ? "Cut" : "Paste");
+                        op == TakeEditor.Op.STEREO ? "Stereo field" : op == TakeEditor.Op.PAINT ? "Gain brush"
+                                      : edgeEdit != null
+                                ? (edgeEdit.trim ? "Trim / fade" : "Fade")
+                                : op == TakeEditor.Op.REMOVE ? "Erase"
+                                                             : op == TakeEditor.Op.CUT ? "Cut" : "Paste");
                     TakeEditor.commit(rootTake, stage, previous);
                     stage = null;
                 }
@@ -1906,7 +2227,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     }
                     if (op != TakeEditor.Op.COPY) {
                         openTake(rootTake);
-                        select(Math.min(frames, first), Math.min(frames, first));
+                        if (edgeEdit != null && edgeEdit.trim) select(0,0);
+                        else if (edgeEdit != null) select(first,last);
+                        else select(Math.min(frames, first), Math.min(frames, first));
                     }
                     notice(op == TakeEditor.Op.COPY ? "Selection copied" : "Edit applied · draft");
                 });
@@ -1934,6 +2257,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         stopAudio();
         exportFile = audioFile();
         exportFFT = fftSize();
+        exportRate = wavRate();
         exportRegion = selection;
         exportLens = selectedLayer == 0 && end > start ? lens : StereoLens.OFF;
         if (selection != null) {
@@ -2020,6 +2344,21 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                 ui.post(() -> {
                     if (isDestroyed() || isFinishing())
                         return;
+                    boolean ultra = WavImport.ultrasonic(header.rate);
+                    String info = ultra ? header.rate / 1000 + " kHz · " + WavImport.expansion(header.rate)
+                            + " slower at 48 kHz · all samples retained"
+                                        : name;
+                    if (ultra && header.channels == 1) {
+                        task = "Open ultrasonic WAV";
+                        refresh();
+                        SiftPopup p = new SiftPopup(this, "Open ultrasonic WAV", info);
+                        p.choices(new String[] {"Time-expand recording"}, -1,
+                            i -> importAudio(uri, name, WavImport.Channel.MONO));
+                        p.setOnCancelListener(d -> cancelImport());
+                        p.cancelAction();
+                        showEditorDialog(p);
+                        return;
+                    }
                     if (header.channels == 1) {
                         importAudio(uri, name, WavImport.Channel.MONO);
                         return;
@@ -2031,7 +2370,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     String[] labels = new String[modes.length];
                     for (int i = 0; i < modes.length; i++)
                         labels[i] = modes[i].label;
-                    SiftPopup dialog = new SiftPopup(this, "Open stereo WAV", name);
+                    SiftPopup dialog =
+                        new SiftPopup(this, ultra ? "Time-expand stereo WAV" : "Open stereo WAV", info);
                     dialog.choices(labels, -1, i -> importAudio(uri, name, modes[i]));
                     dialog.setOnCancelListener(d -> cancelImport());
                     dialog.cancelAction();
@@ -2082,7 +2422,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             try (InputStream in = importStream(uri)) {
                 WavImport source = new WavImport(in);
                 if (root.getUsableSpace()
-                    < (channel == WavImport.Channel.LINKED ? 20L : 10L) * source.outputFrames + 2097152L)
+                    < (channel == WavImport.Channel.LINKED ? 30L : 15L) * source.outputFrames + 2097152L)
                     throw new IOException("Not enough space for the take and layers");
                 if (!stage.mkdir())
                     throw new IOException("Cannot create import");
@@ -2099,7 +2439,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                         });
                     }
                 });
-                if (entry != null && (channel == WavImport.Channel.MONO || channel == WavImport.Channel.LINKED))
+                WavImport.saveRate(stage, source.rate);
+                if (entry != null && !WavImport.ultrasonic(source.rate)
+                    && (channel == WavImport.Channel.MONO || channel == WavImport.Channel.LINKED))
                     new File(stage, "shared-source").createNewFile();
                 Takes.move(stage, target);
                 if (key != null) imports.edit().putString(key, target.getName()).apply();
@@ -2143,6 +2485,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             return;
         new File(getFilesDir(), "export-mask.bin").delete();
         File source = exportFile;
+        int rate = exportRate;
         SpectralRegion shape = exportRegion;
         exportRegion = null;
         exportFile = null;
@@ -2155,7 +2498,8 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
             try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                 if (out == null)
                     throw new IOException("No output stream");
-                Wave.export(source, first, last, shape, size, out,p -> {},mix);
+                Wave.exportAtRate(source, first, last, shape, size, out,
+                    p -> {}, mix == null ? null : new Peel.Live(mix), rate);
             } catch (Exception e) {
                 ui.post(() -> notice("Export failed: " + e.getMessage()));
                 return;

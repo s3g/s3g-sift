@@ -9,7 +9,7 @@ final class Spectrum {
     final int size, hop, bins;
     private final Plan plan;
     final double[] window, re, im;
-    final short[] previous, next;
+    final float[] previous, next;
     static boolean supported(int size) {
         return size == 2048 || size == 4096 || size == 8192;
     }
@@ -17,7 +17,7 @@ final class Spectrum {
         this(N);
     }
     Spectrum(int size) {
-        if (!supported(size))
+        if (!supported(size) && size != 512 && size != 1024)
             throw new IllegalArgumentException("Unsupported FFT size");
         this.size = size;
         hop = size / 2;
@@ -26,8 +26,8 @@ final class Spectrum {
         window = new double[size];
         re = new double[size];
         im = new double[size];
-        previous = new short[hop];
-        next = new short[hop];
+        previous = new float[hop];
+        next = new float[hop];
         for (int i = 0; i < size; i++)
             window[i] = Math.sin(Math.PI * (i + .5) / size);
     }
@@ -91,7 +91,7 @@ final class Spectrum {
     }
 
     void reset() {
-        Arrays.fill(next, (short) 0);
+        Arrays.fill(next, 0f);
     }
 
     void seekCenter(Wave.Reader in, int center) throws IOException {
@@ -117,7 +117,7 @@ final class Spectrum {
         final Spectrum first, second;
         final double[] other;
         final int count, channels;
-        private short[] windowPcm;
+        private float[] windowPcm;
         Pair(Wave.Reader left, Spectrum first) throws IOException {
             this.left = left;
             this.first = first;
@@ -145,7 +145,7 @@ final class Spectrum {
         }
         void window(int pos, int length, double[] mag) throws IOException {
             if (windowPcm == null)
-                windowPcm = new short[first.size];
+                windowPcm = new float[first.size];
             window(left, first, pos, length, mag);
             if (right != null) {
                 window(right, second, pos, length, other);
@@ -182,7 +182,7 @@ final class Spectrum {
     // The display can advance independently of the overlap-add and matching grids.
     final class DisplayFrames {
         private final Wave.Reader reader;
-        private final short[] pcm = new short[size];
+        private final float[] pcm = new float[size];
         private final int step;
         private boolean first = true;
 

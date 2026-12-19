@@ -1,5 +1,9 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#131614" android:pathData="M0,0h48v48h-48z"/>
-    <path android:strokeColor="#D8F1A6" android:strokeWidth="3" android:fillColor="#00000000" android:pathData="M6,14h11l4,-5l4,10l4,-5h13 M6,24h8l5,-4l6,9l7,-5h10"/>
-    <path android:strokeColor="#8EE6CE" android:strokeWidth="3" android:fillColor="#00000000" android:pathData="M6,34h14l4,-3l4,6l4,-3h10"/>
-</vector>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <shape android:shape="rectangle">
+            <solid android:color="#131A18" />
+        </shape>
+    </background>
+    <foreground android:drawable="@drawable/sift_spectrum" />
+    <monochrome android:drawable="@drawable/sift_spectrum_mono" />
+</adaptive-icon>

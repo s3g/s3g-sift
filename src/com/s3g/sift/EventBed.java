@@ -65,7 +65,7 @@ final class EventBed {
         if (!result.valid())
             throw new IOException("Invalid Events / Bed settings");
         File wav = new File(revision, "take.wav");
-        if (revision.getUsableSpace() < 2 * wav.length() + 2L * 1024 * 1024)
+        if (revision.getUsableSpace() < 6L * Wave.samples(wav) * Wave.channels(wav) + 2L * 1024 * 1024)
             throw new IOException("Insufficient space for Events and Bed WAVs");
         Occurrences.ensureIndex(wav, index, size);
         if (!dir.mkdirs())
@@ -176,7 +176,7 @@ final class EventBed {
         for (int k = 0; k < band.length; k++)
             band[k] = Math.min(Analysis.BANDS - 1,
                 (int) (Analysis.BANDS * SpectralRegion.heightForHz(k * (double) Wave.RATE / size)));
-        short[] events = new short[hop * pair.channels], bed = new short[events.length];
+        float[] events = new float[hop * pair.channels], bed = new float[events.length];
         double[][] tail = new double[pair.channels][hop];
         int start = -1, end = 0, gap = Math.round(.12f * Wave.RATE);
         pair.seekCenter(0);
@@ -210,7 +210,7 @@ final class EventBed {
                         }
                 }
                 // Apply one mask to both complex channels. Complement in integer PCM so
-                // both stems fit in 16 bits and sum exactly even at full scale.
+                // both stems fit in 24 bits and sum exactly even at full scale.
                 for (int ch = 0; ch < pair.channels; ch++) {
                     Spectrum s = ch == 0 ? fft : pair.second;
                     for (int k = 0; k < size; k++) {
@@ -220,12 +220,13 @@ final class EventBed {
                     }
                     s.transform(s.re, s.im, true);
                     for (int i = 0; i < hop; i++) {
-                        int j = i * pair.channels + ch, dry = s.previous[i];
-                        long wet = Math.round(s.re[i] * s.window[i] + tail[ch][i]);
-                        int lo = Math.max(Short.MIN_VALUE, dry - Short.MAX_VALUE);
-                        int hi = Math.min(Short.MAX_VALUE, dry - Short.MIN_VALUE);
-                        events[j] = (short) Math.max(lo, Math.min(hi, wet));
-                        bed[j] = (short) (dry - events[j]);
+                        int j = i * pair.channels + ch, dry = Wave.code(s.previous[i]);
+                        int wet = Wave.code(s.re[i] * s.window[i] + tail[ch][i]);
+                        int lo = Math.max(Wave.MIN_CODE, dry - Wave.MAX_CODE);
+                        int hi = Math.min(Wave.MAX_CODE, dry - Wave.MIN_CODE);
+                        int event = Math.max(lo, Math.min(hi, wet));
+                        events[j] = event / 256f;
+                        bed[j] = (dry - event) / 256f;
                         tail[ch][i] = s.re[i + hop] * s.window[i + hop];
                     }
                 }

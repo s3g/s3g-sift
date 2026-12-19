@@ -9,7 +9,7 @@ import android.widget.*;
 import java.io.File;
 
 final class Controls extends LinearLayout {
-    enum Page { TAKES, SELECT, EDIT, SIFT, EXPORT, SETUP }
+    enum Page { TAKES, SELECT, EDIT, SIFT, ARRANGE, EXPORT, SETUP }
     static final int TAKES_PER_PAGE = 4, HITS_PER_PAGE = 2;
     static final String[] LAYERS = {"Source", "A", "B", "Rest", "Events", "Bed"};
     private static final int FACE = 0xff292c22, ACTIVE = 0xff3d432d, LINE = 0xff505341, LABEL = 0xffe3e4cf,
@@ -27,6 +27,24 @@ final class Controls extends LinearLayout {
     private final RecorderDisplay lcd;
     private final SeekBar scrub, similarity;
     private final LinearLayout matchRow, lensSheet, peelSheet;
+    private final LinearLayout brushSheet;
+    private final Key rateChoice;
+    private final Key selectionGrid;
+    private final Key sceneUndo, sceneRedo;
+    private final Key openBrush, sendClips, liftClip, duplicateSelection, copyClip, dropClip, previousClip,
+        nextClip, clipTime, clipPitch, clipGain, soloClip, loopScene, groupEdit, clipFeather, mixExport;
+    private final Key brushGain, timeSoft, freqSoft, detailFft, brushUndo, brushApply, brushLoop;
+    private final Key[] listens = new Key[GainBrush.Listen.values().length];
+    private final LinearLayout edgeSheet;
+    private final Key edgeEdit, edgeTrim, fadeIn, fadeOut, edgeApply;
+    private final Key edgeStart, edgeEnd, stereoField;
+    private final LinearLayout pasteSheet;
+    private final Key pasteOriginal, pasteMode, pasteTime, pasteShift, pasteApply;
+    private final TextView pasteReadout;
+    private final LinearLayout toneSheet;
+    private final Key toneEdit, toneApply, toneReset, toneBypass;
+    private final Key[] toneKeys = new Key[SpectralTone.Control.values().length];
+    private final SliderRow toneLevel;
     private final Key selectLens, siftLens, openPeel, focusLens, applyPeel, peelLens, family, tolerance;
     private final Key[] lensModes = new Key[StereoLens.Mode.values().length];
     private final SliderRow lensLow, lensHigh, matchGain, restGain, peelCutoff;
@@ -115,15 +133,60 @@ final class Controls extends LinearLayout {
         r = row(page);
         cut = key(r, "Cut", () -> app.edit(TakeEditor.Op.CUT));
         copy = key(r, "Copy", () -> app.edit(TakeEditor.Op.COPY));
-        paste = key(r, "Paste", () -> app.edit(TakeEditor.Op.PASTE));
+        paste = key(r, "Paste", app::openPaste);
         erase = key(r, "Erase", () -> app.edit(TakeEditor.Op.REMOVE));
+        edgeEdit = key(r, "Trim/Fade", () -> app.openWorkPanel(SiftActivity.WorkPanel.EDGES));
         editProcess = key(r, "Process", app::process);
         r = row(page);
+        toneEdit = key(r, "Tone", () -> app.openWorkPanel(SiftActivity.WorkPanel.TONE));
+        stereoField = key(r, "Stereo", () -> new StereoDialog(app).show());
         newCanvas = key(r, "New canvas", app::newCanvas);
         undo = key(r, "Undo", () -> app.historyAction(SiftActivity.HistoryAction.UNDO));
         redo = key(r, "Redo", () -> app.historyAction(SiftActivity.HistoryAction.REDO));
         saveWork = key(r, "Save work", () -> EditDialogs.save(app));
 
+        openBrush = key(r, "Gain brush", app.compose::openBrush);
+        page = sheets[Page.ARRANGE.ordinal()];
+        r = row(page);
+        liftClip = key(r, "Lift", () -> app.compose.add(false, true));
+        duplicateSelection = key(r, "Duplicate", () -> app.compose.add(false, false));
+        copyClip = key(r, "Copy clip", app.compose::duplicate);
+        dropClip = key(r, "Delete clip", app.compose::delete);
+        sceneUndo = key(r, "Undo", () -> app.compose.history(true));
+        sceneRedo = key(r, "Redo", () -> app.compose.history(false));
+        r = row(page);
+        previousClip = key(r, "‹ Clip", () -> app.compose.select(app.compose.scene.selected - 1));
+        nextClip = key(r, "Clip ›", () -> app.compose.select(app.compose.scene.selected + 1));
+        clipTime = key(r, "Start", app.compose::position);
+        clipPitch = key(r, "Pitch", app.compose::pitch);
+        clipGain = key(r, "Gain", app.compose::gain);
+        r = row(page);
+        soloClip = key(r, "Solo", app.compose::solo);
+        loopScene = key(r, "Loop", app.compose::toggleLoop);
+        groupEdit = key(r, "Group", app.compose::group);
+        clipFeather = key(r, "Feather", app.compose::clipFeather);
+        mixExport = key(r, "Export mix", app::exportArrangement);
+
+        brushSheet = sheet();
+        r = row(brushSheet);
+        key(r, "Back", app::backWorkPanel);
+        for (GainBrush.Listen m : GainBrush.Listen.values())
+            listens[m.ordinal()] = key(r, m.name(), () -> app.compose.changeBrushMode(m), Key.CHOICE);
+        brushLoop = key(r, "Loop", app.compose::toggleLoop);
+        r = row(brushSheet);
+        brushGain = key(r, "Stroke dB",
+            () -> app.compose.number("Gain per stroke (dB)", -48, 0, app.compose.brush.db, n -> {
+                app.compose.brush.db = n;
+                app.refresh();
+            }));
+        timeSoft = key(r, "Time feather", () -> app.compose.feather(true));
+        freqSoft = key(r, "Hz feather", () -> app.compose.feather(false));
+        detailFft = key(r, "Detail FFT", app.compose::brushFft);
+        r = row(brushSheet);
+        key(r, "Zoom −", () -> app.field.zoom(.5));
+        key(r, "Zoom +", () -> app.field.zoom(2));
+        brushUndo = key(r, "Undo stroke", app.compose::undoStroke);
+        brushApply = key(r, "Apply brush", app::applyBrush);
         page = sheets[Page.SIFT.ordinal()];
         r = row(page);
         find = key(r, "Find all", app::findAll);
@@ -156,6 +219,49 @@ final class Controls extends LinearLayout {
         openPeel = key(matchRow,"Spectral peel",() -> app.openWorkPanel(SiftActivity.WorkPanel.PEEL));
         matchRow.setVisibility(GONE);
 
+        edgeSheet = sheet();
+        r = row(edgeSheet);
+        key(r, "Back", app::backWorkPanel);
+        key(r, "Whole take", () -> app.edgeRange(0,app.frames));
+        edgeTrim = key(r, "Trim on", () -> { app.edges.trim = !app.edges.trim; app.refresh(); }, Key.CHOICE);
+        r = row(edgeSheet);
+        fadeIn = key(r, "Fade in", () -> app.fadeParameter(true));
+        fadeOut = key(r, "Fade out", () -> app.fadeParameter(false));
+        edgeApply = key(r, "Apply edges", app::applyEdges);
+        r = row(edgeSheet);
+        edgeStart = key(r, "Start", () -> app.edgeParameter(true));
+        edgeEnd = key(r, "End", () -> app.edgeParameter(false));
+        pasteSheet = sheet();
+        r = row(pasteSheet);
+        key(r, "Back", app::backWorkPanel);
+        pasteOriginal = key(r, "Original", () -> app.pasteAt(app.placement.origin, app.placement.anchorHz));
+        key(r, "Playhead", () -> app.pasteAt(app.playFrame(), app.placement.anchorHz + app.placement.shiftHz));
+        pasteMode = key(r, "Mix", () -> { app.placement.mix = !app.placement.mix; app.refresh(); }, Key.CHOICE);
+        r = row(pasteSheet);
+        pasteTime = key(r, "Start", () -> app.pasteParameter(true));
+        pasteShift = key(r, "Shift", () -> app.pasteParameter(false));
+        pasteApply = key(r, "Apply paste", app::applyPaste);
+        pasteReadout = counter(row(pasteSheet));
+        toneSheet = sheet();
+        r = row(toneSheet);
+        for (SpectralTone.Control control : SpectralTone.Control.values()) {
+            toneKeys[control.ordinal()] = key(r, control.label, () -> {
+                app.toneControl = control;
+                app.refresh();
+            }, Key.CHOICE);
+        }
+        toneLevel = new SliderRow(row(toneSheet), "Tone amount", 200,
+            value -> app.toneValue(value - app.toneControl.limit));
+        r = row(toneSheet);
+        key(r, "Back", app::backWorkPanel);
+        toneBypass = key(r, "Bypass", () -> { app.tone.bypass = !app.tone.bypass; app.refresh(); }, Key.CHOICE);
+        toneReset = key(r, "Reset", () -> {
+            app.tone.settings = SpectralTone.Settings.FLAT;
+            app.tone.bypass = false;
+            app.refresh();
+        });
+        toneApply = key(r, "Apply tone", app::applyTone);
+
         lensSheet = sheet();
         r = row(lensSheet);
         key(r,"Back",app::backWorkPanel);
@@ -183,6 +289,7 @@ final class Controls extends LinearLayout {
         page = sheets[Page.EXPORT.ordinal()];
         layerRow(page, 2);
         r = row(page);
+        rateChoice = key(r, "WAV rate", app::toggleWavRate);
         exportWhole = key(r, "Whole take", app::whole);
         exportReview = key(r, "Review group", () -> app.showReview(true));
         r = row(page);
@@ -193,8 +300,8 @@ final class Controls extends LinearLayout {
         page = sheets[Page.SETUP.ordinal()];
         r = row(page);
         libraryFolder = key(r, "Library folder", app::chooseFolder);
-        usbShare = key(r, "Share over USB", app::toggleUsbShare, Key.CHOICE);
-        wifiShare = key(r, "Share over Wi-Fi", app::wifiTransfer, Key.CHOICE);
+        usbShare = key(r, "Share USB", app::toggleUsbShare, Key.CHOICE);
+        wifiShare = key(r, "Share WiFi", app::wifiTransfer, Key.CHOICE);
         listen = key(r, "Listen auto", app::toggleListen, Key.CHOICE);
         r = row(page);
         for (int i = 0; i < FFT.length; i++) {
@@ -209,6 +316,7 @@ final class Controls extends LinearLayout {
         aboutKey = key(r, "About", () -> app.showAbout(true));
         configSheet = sheet();
         r = row(configSheet);
+        selectionGrid = key(r, "Grid", app::selectGrid);
         blend = key(r, "Blend", app::cycleBlend, Key.CHOICE);
         key(r, "Back", () -> app.configureTool(false));
         r = row(configSheet);
@@ -278,6 +386,7 @@ final class Controls extends LinearLayout {
 
         reviewSheet = sheet();
         r = row(reviewSheet);
+        sendClips = key(r, "Send to Arrange", () -> app.compose.add(true, true));
         groupA = key(r, "Learn group A", () -> app.learnExamples(0, true));
         groupB = key(r, "Learn group B", () -> app.learnExamples(1, true));
         key(r, "Back", () -> app.showReview(false));
@@ -324,7 +433,7 @@ final class Controls extends LinearLayout {
         rule.setBackgroundColor(0xff859470);
         credits.addView(rule, new LayoutParams(-1, dp(1)));
         aboutRow(credits, "AUDIO",
-            "Android AudioRecord / AudioTrack · 48 kHz PCM\nBuilt-in mic / linked stereo WAV");
+            "Android AudioRecord / AudioTrack · 48 kHz · 24-bit WAV\nBuilt-in mic / linked stereo WAV");
         aboutRow(credits, "ANALYSIS",
             "Java short-time Fourier transform · wgpu / Vulkan spectrogram.");
         aboutRow(credits, "MATCHING", "Spectral peaks, subsequence DTW, repeat templates and seeded NMF.");
@@ -601,7 +710,15 @@ final class Controls extends LinearLayout {
         boolean separationOpen = app.separating && app.page == Page.SIFT && !reviewOpen;
         boolean lensOpen = app.workPanel == SiftActivity.WorkPanel.LENS;
         boolean peelOpen = app.workPanel == SiftActivity.WorkPanel.PEEL;
-        boolean specialized = lensOpen || peelOpen;
+        boolean toneOpen = app.workPanel == SiftActivity.WorkPanel.TONE && app.tone != null;
+        boolean placing = app.workPanel == SiftActivity.WorkPanel.PASTE && app.placement != null;
+        boolean edging = app.workPanel == SiftActivity.WorkPanel.EDGES && app.edges != null;
+        boolean painting = app.workPanel == SiftActivity.WorkPanel.BRUSH && app.compose.brush != null;
+        brushSheet.setVisibility(painting ? VISIBLE : GONE);
+        boolean specialized = painting || lensOpen || peelOpen || toneOpen || placing || edging;
+        edgeSheet.setVisibility(edging ? VISIBLE : GONE);
+        pasteSheet.setVisibility(placing ? VISIBLE : GONE);
+        toneSheet.setVisibility(toneOpen ? VISIBLE : GONE);
         lensSheet.setVisibility(lensOpen ? VISIBLE : GONE);
         peelSheet.setVisibility(peelOpen ? VISIBLE : GONE);
         boolean adjust = !specialized && app.page == Page.SIFT && app.exactSearch != null && !reviewOpen && !separationOpen;
@@ -647,11 +764,61 @@ final class Controls extends LinearLayout {
         record.state(free && !app.closingCapture(), rec);
         scrub.setEnabled(canPlay);
         if (!dragging) {
-            scrub.setMax(Math.max(1, app.frames));
+            scrub.setMax(Math.max(1, app.timeline()));
             scrub.setProgress(app.mic != null ? 0 : app.playFrame());
         }
         lcd.update(dragging ? scrub.getProgress() : app.playFrame());
         boolean wand = app.tool == SiftActivity.Tool.WAND, brush = app.tool == SiftActivity.Tool.BRUSH;
+        if (painting) {
+            GainBrush b = app.compose.brush;
+            for (GainBrush.Listen mode : GainBrush.Listen.values())
+                listens[mode.ordinal()].state(ready, mode == b.listen);
+            brushGain.caption("Stroke " + b.db + " dB");
+            timeSoft.caption("Edge " + b.featherMs + " ms");
+            freqSoft.caption("Edge " + b.featherHz + " Hz");
+            detailFft.caption("FFT " + b.fft);
+            brushLoop.state(ready, app.compose.loop);
+            brushUndo.state(ready && !b.strokes.isEmpty(), false);
+            brushApply.state(brushUndo.isEnabled(), false);
+            return;
+        }
+        if (edging) {
+            TimeEdges e = app.edges;
+            edgeTrim.caption(e.trim ? "Trim on" : "Trim off");
+            edgeTrim.state(ready, e.trim);
+            fadeIn.caption("Fade in " + Math.round(e.inLength()/48f) + " ms");
+            fadeOut.caption("Fade out " + Math.round(e.outLength()/48f) + " ms");
+            edgeApply.state(ready && e.changes(), false);
+            edgeStart.caption(String.format(java.util.Locale.US, "Start %.3f s", e.from/(double)Wave.RATE));
+            edgeEnd.caption(String.format(java.util.Locale.US, "End %.3f s", e.to/(double)Wave.RATE));
+            return;
+        }
+        if (placing) {
+            ClipboardPlacement p = app.placement;
+            pasteOriginal.state(ready && p.origin >= 0, false);
+            pasteMode.caption(p.mix ? "Mix" : "Insert");
+            pasteMode.state(ready, p.mix);
+            pasteTime.caption(String.format(java.util.Locale.US, "Start %.3f s", p.at / (double)Wave.RATE));
+            pasteShift.caption("Shift " + (p.shiftHz > 0 ? "+" : "") + p.shiftHz + " Hz");
+            pasteApply.state(ready && p.fits(app.frames), false);
+            pasteReadout.setText(p.fits(app.frames)
+                ? "Tap or drag on the plot · anchor " + (p.anchorHz + p.shiftHz) + " Hz"
+                : "Placement exceeds 15 minutes");
+            return;
+        }
+        if (toneOpen) {
+            SpectralTone tone = app.tone;
+            SpectralTone.Control control = app.toneControl;
+            for (SpectralTone.Control c : SpectralTone.Control.values())
+                toneKeys[c.ordinal()].state(ready, c == control);
+            toneLevel.slider.setMax(2 * control.limit);
+            int value = tone.settings.get(control);
+            toneLevel.show(control.format(value), value + control.limit, ready);
+            toneBypass.state(ready, tone.bypass);
+            toneReset.state(ready && (!tone.settings.neutral || tone.bypass), false);
+            toneApply.state(ready && !tone.bypass && !tone.settings.neutral, false);
+            return;
+        }
         if (lensOpen) {
             boolean active = ready && app.channels == 2 && app.lens.mode != StereoLens.Mode.LEVEL;
             for (StereoLens.Mode mode : StereoLens.Mode.values())
@@ -715,6 +882,8 @@ final class Controls extends LinearLayout {
             maxHz.caption("High " + app.highHz + " Hz");
             minHz.state(idle, false);
             maxHz.state(idle, false);
+            selectionGrid.caption(app.selectionFFT == 0 ? "Take grid" : "Grid " + app.selectionFFT);
+            selectionGrid.state(idle, false);
             gate.caption(wand ? (app.wandAuto ? "Level · auto" : "Level · fixed")
                               : app.brushGate ? "Gate · on" : "Gate · off");
             gate.state(idle, wand ? app.wandAuto : app.brushGate);
@@ -725,6 +894,7 @@ final class Controls extends LinearLayout {
             for (Occurrences.Item hit : app.group)
                 if (hit.included)
                     checked++;
+            sendClips.state(ready && checked > 0 && app.compose.scene != null, false);
             groupA.state(ready && checked >= 2, false);
             groupB.state(ready && checked >= 2, false);
             updateReview(ready);
@@ -754,7 +924,28 @@ final class Controls extends LinearLayout {
                 next.caption(app.sceneMode ? "Scene ›" : "Frag ›");
                 similar.state(canSelect && app.selection == null && app.boundaries().length > 2, false);
                 break;
+            case ARRANGE:
+                Arrangement a = app.compose.scene;
+                Arrangement.Clip c = a == null ? null : a.current();
+                for (Key k :
+                    new Key[] {copyClip, dropClip, clipTime, clipPitch, clipGain, soloClip, mixExport})
+                    k.state(ready && c != null, false);
+                sceneUndo.state(ready && app.compose.hasUndo(), false);
+                sceneRedo.state(ready && app.compose.hasRedo(), false);
+                liftClip.state(ready && selected && a != null, false);
+                duplicateSelection.state(liftClip.isEnabled(), false);
+                previousClip.state(ready && c != null && a.selected > 0, false);
+                nextClip.state(ready && c != null && a.selected + 1 < a.clips.size(), false);
+                soloClip.state(ready && c != null, app.compose.solo);
+                loopScene.state(ready, app.compose.loop);
+                clipFeather.state(ready, false);
+                groupEdit.state(ready && c != null && c.group != 0, false);
+                break;
             case EDIT:
+                openBrush.state(ready && source, false);
+                stereoField.state(ready && source, false);
+                toneEdit.state(ready && source, false);
+                edgeEdit.state(ready && source, false);
                 newCanvas.state(ready && selected, false);
                 cut.state(ready && source && selected, false);
                 copy.state(cut.isEnabled(), false);
@@ -783,6 +974,9 @@ final class Controls extends LinearLayout {
                 updateLayers(1, idle, has, analyzed);
                 break;
             case EXPORT:
+                rateChoice.setVisibility(app.captureRate == Wave.RATE ? GONE : VISIBLE);
+                rateChoice.caption("WAV " + app.wavRate() / 1000 + " kHz");
+                rateChoice.state(ready, app.originalSpeed);
                 exportWhole.state(idle && has, false);
                 exportReview.state(ready && !app.group.isEmpty(), false);
                 groupExport.state(ready && !app.group.isEmpty(), false);
@@ -792,9 +986,7 @@ final class Controls extends LinearLayout {
                 break;
             case SETUP:
                 libraryFolder.state(idle && !app.closingCapture() && !app.sharingUsb() && !app.sharingWifi(), false);
-                wifiShare.caption(app.sharingWifi() ? "Wi-Fi details" : "Share over Wi-Fi");
                 wifiShare.state(app.sharingWifi() || idle && !app.closingCapture(),app.sharingWifi());
-                usbShare.caption(app.sharingUsb() ? "Stop USB share" : "Share over USB");
                 usbShare.state(app.sharingUsb() || (idle && !app.closingCapture()), app.sharingUsb());
                 for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values())
                     overlaps[overlap.ordinal()].state(idle, app.displayOverlap == overlap);

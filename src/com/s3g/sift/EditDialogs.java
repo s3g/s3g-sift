@@ -9,7 +9,7 @@ import java.util.function.IntConsumer;
 
 /** Working-copy controls on the upper display. Each ranged parameter supports touch and exact entry. */
 final class EditDialogs {
-    private static final class Range extends LinearLayout {
+    static final class Range extends LinearLayout {
         final TextView label;
         final SeekBar slider;
         final EditText field;

@@ -12,10 +12,10 @@ public final class LinkedAnalysisTest {
         if (!yes)
             throw new AssertionError(message);
     }
-    static short[] read(File file) throws IOException {
+    static float[] read(File file) throws IOException {
         try (Wave.Reader r = new Wave.Reader(file)) {
             check(r.channels == 2, "stereo WAV " + file);
-            short[] samples = new short[r.count * 2];
+            float[] samples = new float[r.count * 2];
             r.interleaved(samples, r.count, 2);
             return samples;
         }
@@ -29,7 +29,7 @@ public final class LinkedAnalysisTest {
     static double note(int i, double hz) {
         return Math.sin(2 * Math.PI * hz * i / R);
     }
-    static void addCall(short[] data, int start, int[] counts) {
+    static void addCall(float[] data, int start, int[] counts) {
         int pos = start, k = 0;
         for (int length : counts) {
             double hz = new int[] {1400, 2850, 1900, 3600}[k++];
@@ -43,7 +43,7 @@ public final class LinkedAnalysisTest {
     }
     static void run(File root) throws Exception {
         int n = 12 * R + 57, start = 24 * H, duration = 28 * H, second = 104 * H, var = 216 * H;
-        short[] audio = new short[2 * n];
+        float[] audio = new float[2 * n];
         for (int i = 0; i < n; i++) {
             audio[2 * i] = (short) (2500 * note(i, 260) + (i >= 6 * R ? 2700 * note(i, 680) : 0));
             audio[2 * i + 1] = (short) (1250 * note(i, 375) + (i >= 6 * R ? 3500 * note(i, 870) : 0));
@@ -61,7 +61,7 @@ public final class LinkedAnalysisTest {
         for (int rate : new int[] {44100, 48000, 96000}) {
             new WavImport(new ByteArrayInputStream(WavImportTest.stereo(rate, 24, false, rate)))
                 .convert(converted, WavImport.Channel.LINKED, quiet);
-            short[] stereo = read(converted);
+            float[] stereo = read(converted);
             check(stereo.length == 2 * R, "sample-rate conversion");
             for (int j = 0; j < stereo.length; j += 2)
                 check(stereo[j] == 8192 && stereo[j + 1] == -4096, "channel order and rate");
@@ -69,7 +69,7 @@ public final class LinkedAnalysisTest {
         SpectralRegion mask = SpectralRegion.box(
             start, SpectralRegion.heightForHz(1100), start + duration, SpectralRegion.heightForHz(3900));
         File selection = export(take, new File(root, "selection.wav"), start, start + duration, mask);
-        short[] part = read(selection);
+        float[] part = read(selection);
         double signal = 0, difference = 0;
         for (int i = 0; i < part.length; i += 2) {
             signal += part[i] * (double) part[i];
@@ -84,7 +84,7 @@ public final class LinkedAnalysisTest {
         TakeEditor.render(edit, paste, TakeEditor.Op.PASTE, start, start, null, copy, 2048);
         check(Arrays.equals(audio, read(paste)), "ripple cut/paste restores both channels exactly");
         TakeEditor.render(take, edit, TakeEditor.Op.REMOVE, start, start + duration, mask, null, 2048);
-        short[] removed = read(edit);
+        float[] removed = read(edit);
         for (int i = 0; i < part.length; i++)
             check(removed[2 * start + i] + part[i] == audio[2 * start + i], "spectral edit subtracts both");
         int[] refs = {start, start + duration, 8 * R, 9 * R};
@@ -120,7 +120,7 @@ public final class LinkedAnalysisTest {
         check(back.models[0].reviewed && back.models[0].examples == 3 && !back.models[1].reviewed,
             "models survive reopening");
         check(back.models[1].at(2049)[0].length == 2049, "dictionary moves to new FFT grid");
-        short[] a = read(new File(layers, Analysis.FILES[1])), b = read(new File(layers, Analysis.FILES[2])),
+        float[] a = read(new File(layers, Analysis.FILES[1])), b = read(new File(layers, Analysis.FILES[2])),
                 rest = read(new File(layers, Analysis.FILES[3]));
         for (int i = 0; i < a.length; i++)
             check(a[i] + b[i] + rest[i] == audio[i], "sample-exact stereo reconstruction");
@@ -154,7 +154,7 @@ public final class LinkedAnalysisTest {
                 && roundTrip.end == var + 39 * H,
             "warped paint persistence");
         File dry = new File(root, "antiphase.wav");
-        short[] anti = new short[2 * duration];
+        float[] anti = new float[2 * duration];
         for (int i = 0; i < duration; i++) {
             short x = (short) (10000 * note(i, 1275));
             anti[i * 2] = x;
@@ -169,7 +169,7 @@ public final class LinkedAnalysisTest {
             Transforms.render(selection, out, null, effect, value, 2048, quiet);
             if (effect != Transforms.Effect.CONVOLVE) {
                 Transforms.render(dry, out, null, effect, value, 2048, quiet);
-                short[] processed = read(out);
+                float[] processed = read(out);
                 long power = 0;
                 for (int i = 0; i < processed.length; i += 2) {
                     check(Math.abs(processed[i] + processed[i + 1]) <= 1, "Stereo phase " + effect);

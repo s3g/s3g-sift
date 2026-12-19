@@ -13,7 +13,7 @@ SIFT is a field recorder and sample instrument. Record the built-in microphone, 
 7. Use **‹ Frag / Frag ›** to select detected regions. With a time selection, **Similar** auditions other fragments ranked by resemblance to that excerpt. Press again to hear the next match.
 8. **Export WAV** writes the selected layer into the linked project folder. **Save as…** opens the Android file picker for a different destination. With a box or lasso active, it exports the enclosed spectrum over the selected interval. Choose **Whole** to export a complete, time-aligned stem. **Takes** reopens previous recordings.
 
-The spectrogram fills the upper display. The lower display has six fixed pages: **Takes**, **Select**, **Edit**, **Sift**, **Export**, and **Setup**. Take and match lists have previous and next pages. The LCD shows elapsed time and level. The scrub bar and **Play**, **Pause**, **Stop**, **Arm**, and **Record / Save** stay at the bottom on every page. Pause holds the playhead. Stop returns to the selection start or the beginning of the take. Drag the bar to seek. Scrubbing outside a selection releases it. The D-pad moves focus and **A** activates the focused control. A single-display layout places the spectrum and controls side by side.
+The spectrogram fills the upper display. The lower display has seven fixed pages, **Takes**, **Select**, **Edit**, **Sift**, **Arrange**, **Export**, and **Setup**. Take and match lists have previous and next pages. The LCD shows elapsed time and level. The scrub bar and **Play**, **Pause**, **Stop**, **Arm**, and **Record / Save** stay at the bottom on every page. Pause holds the playhead. Stop returns to the selection start or the beginning of the take. Drag the bar to seek. Scrubbing outside a selection releases it. The D-pad moves focus and **A** activates the focused control. A single-display layout places the spectrum and controls side by side.
 
 Open **Setup → About** for the installed version, audio APIs, SIFT’s on-device Java analysis and processing methods, and the IBM Plex Mono typeface credit.
 
@@ -29,11 +29,17 @@ On the Thor, use **Takes → Open WAV** and choose a file in Android Files. SIFT
 
 From a Mac, connect the Thor over USB with USB debugging enabled and the Mac authorized. Double-click [open-wav-on-thor.command](scripts/open-wav-on-thor.command) in Finder and choose a WAV. The helper uses Android platform-tools (`adb`), keeps a device copy under `Download/SIFT/`, and opens the recording in SIFT. You can also run `scripts/open-wav-on-thor.command "/path/to/take.wav"` from Terminal.
 
-For stereo field recordings, choose **Linked stereo**, the first import option. SIFT keeps left and right together through playback, spectral and time edits, clipboard, canvases, processing, and stem or group WAV export. The upper screen shows the combined spectral energy of both channels. One outline and one learned mask act on both channels, including material that cancels when summed to mono. Lower-screen **STEREO** identifies a linked take. The working format is 48 kHz, 16-bit PCM.
+For stereo field recordings, choose **Linked stereo**, the first import option. SIFT keeps left and right together through playback, spectral and time edits, clipboard, canvases, processing, and stem or group WAV export. The upper screen shows the combined spectral energy of both channels. One outline and one learned mask act on both channels, including material that cancels when summed to mono. Lower-screen **STEREO** identifies a linked take. New takes, edits, clipboard audio, stems and WAV exports use **48 kHz, 24-bit PCM**. Importing a 48 kHz PCM24 file in mono or linked stereo preserves every sample. Existing 16-bit takes and edit histories open in place. To recover detail from a previously downconverted import, use **Takes → Open WAV** to import the original again.
 
 **Left**, **Right**, **Mid** (the average), and **Side** (half the difference) remain available for making a mono study. To get linked stereo for a previously imported mono take, reopen the original two-channel file. A mono clipboard pasted into stereo goes to both channels. Pasting a stereo clipboard into a mono take creates a stereo edit revision.
 
 The importer accepts RIFF WAV with one or two channels, 8–192 kHz, up to 15 minutes. Supported encodings are 8-, 16-, 24-, and 32-bit integer PCM and 32-bit float. Four-channel H2n recordings require a mono or stereo render before import.
+
+## Echo Meter full-spectrum WAVs
+
+Transfer a 256 or 384 kHz full-spectrum WAV from your iOS recorder to the THOR and use **Takes → Open WAV**. SIFT retains each sample and plays the file at 48 kHz. A 384 kHz recording plays eight times slower. A 256 kHz recording plays 5⅓ times slower. A 96 kHz call becomes 12 kHz or 18 kHz respectively. The upper frequency axis shows original acoustic Hz. Transport time, FFT step, feather widths and numeric pitch-shift controls use the slowed working timeline and frequencies.
+
+On **Export**, the **WAV 384 kHz** or **WAV 256 kHz** button selects original-speed output. Tap it for an audible **WAV 48 kHz**. The rate applies to WAV, group and arrangement exports. Revisions and extracted canvases retain the source-rate option. The 15-minute working limit allows up to 112.5 seconds of 384 kHz source audio or 168.75 seconds at 256 kHz per take. The iOS Lightning Echo Meter module is supported on iOS. SIFT captures live audio from the THOR’s built-in mic.
 
 ## Brush and Wand
 
@@ -87,17 +93,45 @@ These algorithms use SIFT’s own Java FFT, spectral index, masks, and overlap-a
 
 ## Edit a recording
 
-Choose **Source**, make a selection, and tap **Edit**. **Copy** places the selected sound on the clipboard. With **Time**, **Cut** closes the gap, **Erase** silences the range, and **Paste** inserts at the playhead. With **Box** or **Lasso**, **Cut** and **Erase** subtract the enclosed spectral material while preserving the timeline. A spectral **Paste** mixes the clipboard at its original frequencies. Tap the spectrogram or scrub to place the playhead before pasting. A mix reaching full scale clips at the 16-bit limit.
+On **Edit**, choose **Source** and make a selection. **Copy** copies the selected audio. With **Time**, **Cut** closes the gap and **Erase** silences the range. With a spectral selection, **Cut** and **Erase** subtract the selected sound while preserving the timeline.
+
+**Paste** opens a placement page at the playhead. Choose **Original** to recall the exact source time and frequency, or tap or drag on the spectrogram to set a new start time and frequency anchor. The outlined box shows the clip’s time and frequency bounds. **Start** and **Shift** accept precise millisecond and Hz values independently. **Playhead** sets just the time. A vertical move adds the same Hz offset to each frequency, preserving duration and stereo alignment. Components translated outside 0–24 kHz are filtered out. A spectral clip anchors near the middle of its selected band. A time clip uses its strongest sampled frequency band. Clipboards from older builds can still be placed with a 1 kHz reference. Copy again to enable **Original**. Choose **Mix** to layer the sound or **Insert** to move later material forward. Spectral clips default to Mix and time clips to Insert. **Apply paste** makes one undoable edit and keeps the clipboard for another placement. Mixing can clip at full scale.
+
+**Edit → Trim/Fade** starts with the selected time span, or the whole take. Drag across the upper plot to choose a range, drag a vertical edge to refine it, or tap **Start** and **End** to enter milliseconds. **Trim on** keeps the range and removes the head and tail. **Trim off** applies fades inside the range and keeps the surrounding audio. Set **Fade in** and **Fade out** separately, or drag their upper handles inward. Zero disables that fade. **Play** auditions the range and **Apply edges** writes one undoable draft. Both stereo channels follow the same linear envelope.
 
 Audio edits and effects enter the same working take. The Edit LCD shows **Draft** or **Saved** and your position in its revision history. Use **Undo** and **Redo** to audition earlier and later edits. Applying a new edit after Undo starts a new branch and replaces the redo steps. The last saved audio remains available through **Save work → Revert…**. SIFT reopens the draft and its history when you return to the take.
 
 **Edit → Save work** sets the current audio as the saved version. **Keep undo and redo history** is the default. **Remove intermediate edit files** keeps the saved audio and original recording, discards intermediate revisions and clears undo and redo. **Revert…** lets you bring the last save or original recording into the editor as an undoable change. **Export WAV** writes an independent file. **New canvas** copies a selection to a separate library item.
 
+## Arrange spectral clips
+
+Draw a selection on **Select**, then open **Arrange**. **Lift** places the selected sound at its source position and subtracts it from the bed. Moving the clip reveals the remaining bed. **Duplicate** leaves the full source playing. **Copy clip** makes a second independently movable placement of the selected clip. The source recording stays intact. The LCD shows the selected clip number, start, pitch offset and gain.
+
+Drag an outlined clip horizontally or vertically on the upper screen. **Start**, **Pitch** and **Gain** offer exact values. Pitch selects constant frequency translation in Hz or duration-preserving transposition in semitones. **Feather** changes the selected clip’s edges or sets time and frequency widths for the next extraction. Pinch to zoom. For overlapping outlines use **‹ Clip / Clip ›**. Use **Play** for the mix, **Solo** for the selected clip, or **Loop** to repeat. Drag horizontally on an empty part of the plot to set the mix loop. The initial loop follows the selection. Shifted clips are prepared on first audition. **Export mix** writes the full stereo or mono 24-bit mix to the usual named project folder.
+
+**Sift → Find all → Review → Send to Arrange** lifts the checked occurrences at their original times and puts them in one group. **Group** adjusts spacing around the first member or changes level and pitch for the group. Individual placements remain editable. Events sent from event review use the isolated Events audio.
+
+Placements save automatically with the current audio revision. Returning to that revision restores its arrangement. Arrange Undo and Redo cover clip changes during the session. Removing intermediate audio revisions also removes the arrangements attached to those revisions.
+
+## Detail edit with the gain brush
+
+Open **Edit → Gain brush** on a selection or zoomed passage. Draw on the spectrogram to attenuate the sound under each stroke. A spectral selection confines the treatment to its mask. **Stroke dB** sets attenuation for the next stroke. Separate time and frequency edge controls set the feather widths for that stroke. Overlapping strokes add their attenuation in dB. Compare **Original**, **Edited** and **Removed** with the transport or loop the passage. **Undo stroke** removes the last gesture. **Apply brush** creates one undoable audio revision.
+
+The detail FFT selector offers 512, 1024, 2048, 4096 and 8192 samples. Both the local brush render and its spectrogram use an eighth-window step. At 512 samples the window lasts 10.7 ms and the step is 1.33 ms, suited to a brief click. At 8192 the window lasts 170.7 ms and the step is 21.33 ms, suited to narrow sustained bands. For a movable fine-grid selection, use **Select → Brush or Wand → Params → Take grid**. Choose a detail FFT and draw or tap. The spectrogram and selection then use the same eighth-window step. Audition, Copy, Cut, Lift and ordinary masked WAV export use the stored fine grid. The take’s main analysis settings stay independent.
+
+## Stereo field
+
+On **Edit**, choose **Source → Stereo**. Clear the selection to spread a whole recording, select a time range to spread a passage, or draw a spectral selection to place just that sound. Try **Custom three-band** on a mono field recording with crossovers at 350 and 3500 Hz. Set low pan to 0 for centered traffic rumble, mid pan to −60 for a leftward shift, and high pan to +80 to move insect sounds towards the right.
+
+**Low left / high right** spreads around a pivot. **Alternating octaves** switches sides each octave from a reference. **Odd / even harmonics** routes alternating multiples of a fundamental. **Orbiting octaves** moves adjacent octaves in opposite directions over the chosen cycle. **Width** scales the effect and **Mirror left / right** reverses it. Frequency boxes use the original acoustic Hz shown on the spectrogram, including on time-expanded WAVs. The orbit cycle follows the playback clock.
+
+**Original** and **Preview** start at the same point. Press **Preview** again to hear parameter changes. **Apply** creates one undoable 24-bit stereo revision. On stereo recordings the tool redistributes the shared mid signal while retaining the existing side signal. The renderer limits the added width near full scale so folding the output to mono reproduces the original channel average sample for sample. Use **Save work** or **Export → Whole take** to keep the result.
+
 ## Process a sound
 
 On **Edit** or **Sift**, choose a layer and tap **Process**. The upper-screen window shows the layer, selection type and duration. Pick an effect, move a slider or tap its number to type an exact value, then choose **Apply to take**. The resulting interval is selected for playback. **Cancel render** on Edit or Sift discards an unfinished render.
 
-A spectral selection replaces the sound inside the mask and mixes the result back with the surrounding audio. Processing a learned layer also preserves the other layers in the source mix. Sample peaks above the 16-bit range clip. **Select → Whole** processes the whole active layer.
+A spectral selection replaces the sound inside the mask and mixes the result back with the surrounding audio. Processing a learned layer also preserves the other layers in the source mix. Sample peaks above digital full scale clip. **Select → Whole** processes the whole active layer.
 
 - **Resynth** takes the strongest 1–64 local peaks and their neighboring bins from each spectral frame. Lower settings emphasize pitched components.
 - **Convolve** uses the beginning of the input as its impulse. Set **Impulse** from 1 to 2000 ms, or use **Edit → Copy** on a second sound and select **Use clipboard impulse**. Its decay mixes with the following audio and extends the take when necessary.
@@ -122,7 +156,18 @@ Open **Setup → Library folder** once. In Android Files choose **Documents/s3g 
 
 SIFT keeps its editable take state, undo history, selection data, and analysis files in private storage. Recording can continue before the library is linked. Link or reselect the folder to gather outstanding audio.
 
-Capture is foreground-only, in 48 kHz mono 16-bit PCM. Leaving the app finalizes the current take, and a take automatically closes at 15 minutes. **Input Mic** uses Android’s standard microphone capture path. Tap it before recording to select **Input Raw** if you prefer unprocessed capture on supported devices. SIFT checks that the built-in microphone is the active input.
+Capture is foreground-only, in 48 kHz mono, saved as 24-bit PCM. SIFT requests packed 24-bit input where available, then tries float and 16-bit input. While armed or recording, the meter reports the device format Android supplies, or the client stream format if the device format is unavailable. On the tested AYN THOR, **Input Raw** captured detail below a 16-bit step. Standard **Input Mic** produced samples on a 16-bit grid even though Android reported a 24-bit device format. Use **Input Raw** for the higher-precision built-in mic path. Leaving the app finalizes the current take, and a take automatically closes at 15 minutes. **Input Mic** uses Android’s standard microphone capture path. Tap it before recording to select **Input Raw** if you prefer unprocessed capture on supported devices. SIFT checks that the built-in microphone is the active input.
+
+**Edit → Tone** adjusts the working source. Select a time span or draw a spectral selection first, or leave the selection clear to edit the whole take. Choose a control, then drag sideways on the upper spectrogram, tap its small fader, or use the lower slider. Press **Play** to hear changes as you adjust. **Bypass** compares the original and edited sound. **Apply tone** creates one undoable edit. **Back** discards the preview.
+
+| Control | Audio adjustment |
+| --- | --- |
+| Exposure | Raises or lowers gain by up to 18 dB. |
+| Brightness | Tilts the spectrum around 1 kHz, up to 3 dB per octave in either direction. |
+| Contrast | Increases or decreases the level difference between FFT bins around a −36 dBFS pivot. |
+| Saturation | Emphasizes or softens peaks and dips relative to the surrounding third-octave band. |
+
+Stereo uses the same gain for both channels at each frequency. The visual preview uses the current display resolution. Applying rebuilds the spectrogram from the edited audio.
 
 **Listen Auto** measures the original take and raises quiet playback toward −24 dBFS RMS, allowing 9 dB of peak headroom and up to 42 dB of gain. All layers and fragments use the same gain. Tap the button for **Listen Unity** to hear the recorded levels. The meter shows input peak during recording, source peak and RMS after saving, and the active output and playback peak while listening. Exported WAVs retain their recorded or rendered levels.
 
@@ -133,15 +178,15 @@ Automatic fragments come from spectral changes. Similarity uses spectral shape a
 ## Mount the library in Mac Finder over USB
 
 1. Connect the THOR with a data-capable USB cable. Enable Android USB debugging and authorize your Mac. The Mac helper uses the free Android SDK Platform-Tools (`adb`).
-2. In SIFT open **Setup → Share over USB**. For a fresh installation, first link **Documents/s3g SIFT** using **Library folder**.
+2. In SIFT open **Setup → Share USB**. For a fresh installation, first link **Documents/s3g SIFT** using **Library folder**.
 3. Double-click **[Mount SIFT.command](scripts/Mount%20SIFT.command)** on the Mac. Finder opens the mounted **s3g SIFT** volume at `~/Volumes/s3g SIFT`. Open **Projects** for event exports, or drag a WAV into a project and reopen **Takes → Browse → Folder WAVs** on the THOR.
-4. Eject the volume in Finder before unplugging the cable, then tap **Stop USB share**. The USB listener stays available when you switch apps while Android keeps SIFT alive. If Android closes SIFT or the cable disconnects, reopen SIFT, enable USB sharing and run the helper again. The helper checks that the mounted library responds to a directory listing before reopening Finder. After ejecting, the helper releases its own ADB forward. To reconnect, run the helper again while sharing is enabled.
+4. Eject the volume in Finder before unplugging the cable, then tap the highlighted **Share USB** again to stop. The USB listener stays available when you switch apps while Android keeps SIFT alive. If Android closes SIFT or the cable disconnects, reopen SIFT, enable USB sharing and run the helper again. The helper checks that the mounted library responds to a directory listing before reopening Finder. After ejecting, the helper releases its own ADB forward. To reconnect, run the helper again while sharing is enabled.
 
 The share resolves files through the linked Android Documents folder. It accepts the Android USB debugging daemon on a local socket and uses macOS’s built-in WebDAV filesystem. [Android local sockets](https://developer.android.com/reference/android/net/LocalServerSocket) · [WebDAV specification](https://www.rfc-editor.org/rfc/rfc4918.html)
 
 ## Share files over Wi-Fi
 
-On the THOR, choose **Setup → Share over Wi-Fi**. Link **Documents/s3g SIFT** when prompted. On a computer connected to the same local network, open the displayed HTTP address in a browser and enter the eight-digit pairing code. The browser lists files recursively under the linked SIFT folder, including recordings, project exports and edits saved there. Downloads use the individual filename. Uploads arrive in **Documents/s3g SIFT/Imports**. An existing name gets a numbered suffix. Transferred WAVs appear in **Takes → Browse → Folder WAVs**.
+On the THOR, choose **Setup → Share WiFi**. Link **Documents/s3g SIFT** when prompted. On a computer connected to the same local network, open the displayed HTTP address in a browser and enter the eight-digit pairing code. The browser lists files recursively under the linked SIFT folder, including recordings, project exports and edits saved there. Downloads use the individual filename. Uploads arrive in **Documents/s3g SIFT/Imports**. An existing name gets a numbered suffix. Transferred WAVs appear in **Takes → Browse → Folder WAVs**.
 
 **Done** closes the address card. **Setup → Wi-Fi details** shows it again or lets you **Stop sharing**. Leaving SIFT stops the Wi-Fi listener and invalidates that session’s code. USB Finder mounting remains available through its own Setup control.
 
@@ -153,7 +198,11 @@ Run the portable audio checks with a JDK on your path.
 
 ```sh
 mkdir -p build/test
-javac --release 8 -d build/test src/com/s3g/sift/{Wave,Spectrum,SpectralRegion,SpectralCells,SpectralPaint,SpectrumViewRange,SpectrumTiles,StereoLens,Peel,Analysis,Takes,Occurrences,TakeEditor,Transforms,SincKernel,WavImport,Learned,Variations,Partials,EventBed}.java tests/*.java
+javac --release 8 -d build/test src/com/s3g/sift/{Wave,Spectrum,SpectralRegion,SpectralCells,SpectralPaint,SpectralStream,SpectralTone,SpectrumViewRange,SpectrumTiles,StereoLens,StereoField,Peel,Analysis,Takes,Occurrences,TakeEditor,Arrangement,DetailAudio,GainBrush,ClipboardPlacement,ShiftedClip,TimeEdges,Transforms,SincKernel,WavImport,Learned,Variations,Partials,EventBed}.java tests/*.java
+java -cp build/test com.s3g.sift.StereoFieldTest
+java -cp build/test com.s3g.sift.CompositionTest
+java -cp build/test com.s3g.sift.PlacementEdgesTest
+java -cp build/test com.s3g.sift.SpectralToneTest
 java -cp build/test com.s3g.sift.LensPeelTest
 java -cp build/test com.s3g.sift.EventBedTest
 java -cp build/test com.s3g.sift.SeparationTest

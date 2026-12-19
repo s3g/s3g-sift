@@ -459,7 +459,7 @@ final class Analysis {
         int channels = in.channels;
         double[][] real = new double[2][fft.size], imag = new double[2][fft.size];
         double[][][] tail = new double[channels][2][hop];
-        short[][] pcm = new short[3][channels * hop];
+        float[][] pcm = new float[3][channels * hop];
         in.seekCenter(0);
         try (Wave.Writer wa = new Wave.Writer(new File(dir, FILES[1]), channels);
              Wave.Writer wb = new Wave.Writer(new File(dir, FILES[2]), channels);
@@ -490,17 +490,17 @@ final class Analysis {
                         for (int i = 0; i < hop; i++) {
                             int j = i * channels + c;
                             pcm[layer][j] =
-                                clip(Math.round(real[layer][i] * fft.window[i] + tail[c][layer][i]));
+                                Wave.quantize(real[layer][i] * fft.window[i] + tail[c][layer][i]);
                             tail[c][layer][i] = real[layer][hop + i] * fft.window[hop + i];
                         }
                     }
                     for (int i = 0; i < hop; i++) {
                         int j = i * channels + c;
-                        int remain = source.previous[i] - pcm[0][j] - pcm[1][j];
-                        pcm[2][j] = clip(remain);
-                        int adjusted = pcm[1][j] + remain - pcm[2][j];
-                        pcm[1][j] = clip(adjusted);
-                        pcm[0][j] = clip(pcm[0][j] + adjusted - pcm[1][j]);
+                        double remain = (double)source.previous[i] - pcm[0][j] - pcm[1][j];
+                        pcm[2][j] = Wave.quantize(remain);
+                        double adjusted = pcm[1][j] + remain - pcm[2][j];
+                        pcm[1][j] = Wave.quantize(adjusted);
+                        pcm[0][j] = Wave.quantize(pcm[0][j] + adjusted - pcm[1][j]);
                     }
                 }
                 if (pos < 0)
@@ -513,8 +513,5 @@ final class Analysis {
                     progress.update(35 + (int) (64L * pos / in.count));
             }
         }
-    }
-    private static short clip(long n) {
-        return (short) Math.max(-32768, Math.min(32767, n));
     }
 }

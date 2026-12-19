@@ -5,7 +5,7 @@ import java.util.*;
 
 /** One atomically published history identifies the working revision, redo steps and saved checkpoint. */
 final class TakeEditor {
-    enum Op { COPY, CUT, REMOVE, PASTE }
+    enum Op { COPY, CUT, REMOVE, PASTE, EDGES, PAINT, STEREO }
     static final String ORIGINAL = "capture";
     static final class History {
         final ArrayList<File> revisions = new ArrayList<>();
@@ -153,14 +153,20 @@ final class TakeEditor {
     }
     static void discard(File revision) {
         EventBed.prune(revision, true);
+        File arrangement = new File(revision, "arrangement");
+        File[] assets = arrangement.listFiles();
+        if (assets != null)
+            for (File asset : assets)
+                asset.delete();
+        arrangement.delete();
         File[] layers =
             revision.listFiles(d -> d.isDirectory() && d.getName().matches("layers-[a-f0-9-]{36}"));
         if (layers != null)
             for (File d : layers)
                 Takes.discardLayers(d);
-        for (String name : new String[] {"take.wav", "operation", "process-input.wav", "processed.wav",
-                 "render.f32", "render-right.f32", "shared-source", Partials.FILE, "partials.tmp", "marks", "current",
-                 "current.tmp", "marks.tmp"})
+        for (String name : new String[] {"take.wav", "capture-rate", "operation", "process-input.wav",
+                 "processed.wav", "render.f32", "render-right.f32", "shared-source", Partials.FILE,
+                 "partials.tmp", "marks", "current", "current.tmp", "marks.tmp"})
             new File(revision, name).delete();
         revision.delete();
     }
@@ -180,54 +186,43 @@ final class TakeEditor {
     }
     static void render(File source, File output, Op op, int from, int to, SpectralRegion region, File clip,
         int size) throws IOException {
+        if (op == Op.PASTE) {
+            paste(source, output, clip, from, 0, spectralClip(clip), size);
+            return;
+        }
+        if (op != Op.CUT && op != Op.REMOVE) throw new IOException("Invalid edit operation");
         int total = Wave.samples(source);
-        if (from < 0 || to < from || to > total || op != Op.PASTE && from == to)
-            throw new IOException("Select material to edit");
-        boolean paste = op == Op.PASTE, mix = paste && spectralClip(clip),
-                ripple = op == Op.CUT && region == null;
-        int added = paste ? Wave.samples(clip) : 0;
-        int length = paste ? (mix ? Math.max(total, from + added) : total + added)
-                           : ripple ? total - (to - from) : total;
-        if (length < 1 || length > Wave.MAX_SAMPLES)
-            throw new IOException("The edited take must be between one sample and 15 minutes");
-        int channels = Math.max(Wave.channels(source), paste ? Wave.channels(clip) : 1);
+        if (from < 0 || to <= from || to > total) throw new IOException("Select material to edit");
+        boolean ripple = op == Op.CUT && region == null;
+        if (ripple && to - from == total) throw new IOException("A take needs at least one sample");
+        int channels = Wave.channels(source);
         try (Wave.Reader in = new Wave.Reader(source); Wave.Writer out = new Wave.Writer(output, channels)) {
             transfer(in, out, from);
-            if (paste) {
-                try (Wave.Reader inserted = new Wave.Reader(clip)) {
-                    if (mix)
-                        mix(in, inserted, out, added);
-                    else
-                        transfer(inserted, out, added);
-                }
-                transfer(in, out, mix ? Math.max(0, total - from - added) : total - from);
-            } else {
-                if (ripple)
-                    in.seek(to);
-                else if (region != null) {
-                    try (Wave.Selected selected = new Wave.Selected(source, from, region, size)) {
-                        short[] raw = new short[4096 * channels], part = new short[raw.length];
-                        for (int left = to - from; left > 0;) {
-                            int n = Math.min(4096, left);
-                            in.interleaved(raw, n, channels);
-                            selected.read(part, n);
-                            for (int i = 0; i < n * channels; i++)
-                                raw[i] = clip16(raw[i] - part[i]);
-                            out.put(raw, n);
-                            left -= n;
-                        }
-                    }
-                } else {
-                    short[] zeros = new short[4096 * channels];
+            if (ripple)
+                in.seek(to);
+            else if (region != null) {
+                try (Wave.Selected selected = new Wave.Selected(source, from, region, size)) {
+                    float[] raw = new float[4096 * channels], part = new float[raw.length];
                     for (int left = to - from; left > 0;) {
-                        int n = Math.min(left, 4096);
-                        out.put(zeros, n);
+                        int n = Math.min(4096, left);
+                        in.interleaved(raw, n, channels);
+                        selected.read(part, n);
+                        for (int i = 0; i < n * channels; i++)
+                            raw[i] = Wave.quantize(raw[i] - part[i]);
+                        out.put(raw, n);
                         left -= n;
                     }
-                    in.seek(to);
                 }
-                transfer(in, out, total - to);
+            } else {
+                float[] zeros = new float[4096 * channels];
+                for (int left = to - from; left > 0;) {
+                    int n = Math.min(left, 4096);
+                    out.put(zeros, n);
+                    left -= n;
+                }
+                in.seek(to);
             }
+            transfer(in, out, total - to);
         }
     }
     /** Replace only the chosen signal. Effect tails overlay the following audio; expansion moves it later. */
@@ -244,8 +239,8 @@ final class TakeEditor {
                 > Wave.MAX_SAMPLES)
                 throw new IOException("Edited take exceeds 15 minutes");
             transfer(dry, out, from);
-            short[] base = new short[4096 * channels], delta = new short[base.length],
-                    result = new short[base.length];
+            float[] base = new float[4096 * channels], delta = new float[base.length],
+                    result = new float[base.length];
             for (int pos = 0; pos < length;) {
                 boolean inside = pos < span;
                 int n = Math.min(4096, (inside ? span : length) - pos);
@@ -254,11 +249,11 @@ final class TakeEditor {
                     dry.interleaved(base, n, channels);
                     part.interleaved(delta, n, channels);
                     for (int i = 0; i < n * channels; i++)
-                        result[i] = clip16(base[i] - delta[i] + result[i]);
+                        result[i] = Wave.quantize((double)base[i] - delta[i] + result[i]);
                 } else if (!inside && overlayTail) {
                     dry.interleaved(base, n, channels);
                     for (int i = 0; i < n * channels; i++)
-                        result[i] = clip16(base[i] + result[i]);
+                        result[i] = Wave.quantize(base[i] + result[i]);
                 }
                 out.put(result, n);
                 pos += n;
@@ -272,23 +267,37 @@ final class TakeEditor {
         }
     }
 
-    private static short clip16(int x) {
-        return (short) Math.max(-32768, Math.min(32767, x));
+    static long pasteLength(int total, int at, int length, boolean mix) {
+        return mix ? Math.max(total, (long)at + length) : (long)Math.max(total, at) + length;
     }
-    private static void mix(Wave.Reader in, Wave.Reader clip, Wave.Writer out, int count) throws IOException {
-        short[] a = new short[4096 * out.channels], b = new short[a.length];
-        for (int remaining = count; remaining > 0;) {
-            int n = Math.min(4096, remaining);
-            in.interleaved(a, n, out.channels);
-            clip.interleaved(b, n, out.channels);
-            for (int i = 0; i < n * out.channels; i++)
-                a[i] = clip16(a[i] + b[i]);
-            out.put(a, n);
-            remaining -= n;
+    static void paste(File source, File output, File clip, int at, int hz, boolean mix, int size)
+        throws IOException {
+        try (Wave.Reader dry = new Wave.Reader(source); Wave.Reader part = new Wave.Reader(clip)) {
+            if (at < 0 || Math.abs((long)hz) > Wave.RATE/2 || pasteLength(dry.count,at,part.count,mix) > Wave.MAX_SAMPLES)
+                throw new IOException("Placement exceeds the 15-minute timeline or frequency range");
+            int channels = Math.max(dry.channels, part.channels);
+            try (Wave.Writer out = new Wave.Writer(output, channels);
+                 ShiftedClip shifted = hz == 0 ? null : new ShiftedClip(part, size, hz)) {
+                transfer(dry, out, Math.min(at, dry.count));
+                int block = hz == 0 ? 4096 : size / 2;
+                float[] samples = new float[block*channels], base = mix ? new float[samples.length] : null;
+                for (int gap = at - dry.count; gap > 0; gap -= block) out.put(samples, Math.min(block,gap));
+                for (int left = part.count; left > 0; left -= block) {
+                    int n = Math.min(left, block);
+                    if (shifted == null) part.interleaved(samples,n,channels);
+                    else shifted.frame(samples,channels);
+                    if (mix) {
+                        dry.interleaved(base,n,channels);
+                        for (int i = 0; i < n*channels; i++) samples[i] = Wave.quantize(base[i]+samples[i]);
+                    }
+                    out.put(samples,n);
+                }
+                transfer(dry,out,Math.max(0, dry.count-at-(mix ? part.count : 0)));
+            }
         }
     }
     private static void transfer(Wave.Reader in, Wave.Writer out, int count) throws IOException {
-        short[] block = new short[8192 * out.channels];
+        float[] block = new float[8192 * out.channels];
         for (int left = count; left > 0;) {
             int n = Math.min(8192, left);
             if (in.interleaved(block, n, out.channels) != n)

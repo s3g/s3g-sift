@@ -19,6 +19,30 @@ final class WavImport {
         }
     }
     final int channels, rate, bits, frames, outputFrames;
+    static boolean ultrasonic(int rate) {
+        return rate == 256000 || rate == 384000;
+    }
+    static String expansion(int rate) {
+        return rate == 384000 ? "8×" : "5⅓×";
+    }
+    static void saveRate(File take, int rate) throws IOException {
+        if (ultrasonic(rate))
+            try (DataOutputStream out =
+                     new DataOutputStream(new FileOutputStream(new File(take, "capture-rate")))) {
+                out.writeInt(rate);
+            }
+    }
+    static int loadRate(File take) throws IOException {
+        File info = new File(take, "capture-rate");
+        if (!info.exists())
+            return Wave.RATE;
+        try (DataInputStream in = new DataInputStream(new FileInputStream(info))) {
+            int rate = in.readInt();
+            if (!ultrasonic(rate))
+                throw new IOException("Invalid capture rate");
+            return rate;
+        }
+    }
     private final int format, align;
     private final DataInputStream data;
     private final byte[] block;
@@ -69,7 +93,7 @@ final class WavImport {
                     throw new IOException("Use uncompressed PCM or 32-bit float WAV");
                 if (ch != 1 && ch != 2)
                     throw new IOException("Choose a mono or stereo WAV");
-                if (hz < 8000 || hz > 192000 || bytes != ch * (width / 8))
+                if (hz < 8000 || (hz > 192000 && !ultrasonic(hz)) || bytes != ch * (width / 8))
                     throw new IOException("Unsupported WAV rate or frame size");
                 skip(padded - fmt.length);
             } else
@@ -81,6 +105,9 @@ final class WavImport {
         long count = length / bytes;
         if (count > 900L * hz)
             throw new IOException("WAV exceeds the 15-minute take limit");
+        if (ultrasonic(hz) && count > Wave.MAX_SAMPLES)
+            throw new IOException(
+                "Time-expanded audio exceeds 15 minutes · choose a shorter ultrasonic recording");
         channels = ch;
         rate = hz;
         bits = width;
@@ -88,7 +115,7 @@ final class WavImport {
         format = encoding;
         frames = (int) count;
         remaining = frames;
-        outputFrames = (int) Math.max(1, (count * Wave.RATE + rate / 2) / rate);
+        outputFrames = ultrasonic(rate) ? frames : (int) Math.max(1, (count * Wave.RATE + rate / 2) / rate);
         block = new byte[4096 * align];
     }
     private void skip(long n) throws IOException {
@@ -151,27 +178,25 @@ final class WavImport {
                 return l;
         }
     }
-    private static short pcm(double level) {
-        return (short) Math.round(Math.max(-32768, Math.min(32767, level)));
-    }
     void convert(File output, Channel channel, Analysis.Progress progress) throws IOException {
         if ((channels == 1) != (channel == Channel.MONO))
             throw new IOException("Source channel count changed");
         // Low-pass before decimation. Each output frame needs only a small ring of nearby input frames.
-        SincKernel kernel = rate == Wave.RATE ? null : new SincKernel(rate / (double) Wave.RATE);
+        SincKernel kernel =
+            rate == Wave.RATE || ultrasonic(rate) ? null : new SincKernel(rate / (double) Wave.RATE);
         int radius = kernel == null ? 0 : kernel.radius, taps = 2 * radius + 1;
         int outputs = channel == Channel.LINKED ? 2 : 1;
         double[][] ring = new double[outputs][taps];
-        short[] out = new short[4096 * outputs];
+        float[] out = new float[4096 * outputs];
         int loaded = -1;
         try (Wave.Writer writer = new Wave.Writer(output, outputs)) {
             for (int pos = 0; pos < outputFrames; pos += 4096) {
                 int n = Math.min(4096, outputFrames - pos);
                 for (int i = 0; i < n; i++) {
                     if (kernel == null) {
-                        out[i * outputs] = pcm(next(channel));
+                        out[i * outputs] = Wave.quantize(next(channel));
                         if (outputs == 2)
-                            out[i * 2 + 1] = pcm(right);
+                            out[i * 2 + 1] = Wave.quantize(right);
                         continue;
                     }
                     long time = (long) (pos + i) * rate;
@@ -191,7 +216,7 @@ final class WavImport {
                             int index = Math.max(0, Math.min(frames - 1, center - radius + j));
                             sum += ring[c][index % taps] * weights[j];
                         }
-                        out[i * outputs + c] = pcm(sum);
+                        out[i * outputs + c] = Wave.quantize(sum);
                     }
                 }
                 writer.put(out, n);

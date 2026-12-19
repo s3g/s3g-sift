@@ -50,9 +50,108 @@ public final class WavImportTest {
     static WavImport reader(byte[] data) throws IOException {
         return new WavImport(new ByteArrayInputStream(data));
     }
+    // Build the payload independently of Wave.Writer. Include both signs, the rails and
+    // values below a 16-bit least significant bit on independently changing stereo channels.
+    static void precision(File file) throws Exception {
+        int n = 4099;
+        int[] codes = {1, -1, 127, -128, 255, -257, 8388607, -8388608, 135791, -314159};
+        byte[] input = stereo(48000, 24, false, n);
+        for (int i = 0; i < n * 2; i++) {
+            int code = codes[i % codes.length], at = 56 + i * 3;
+            input[at] = (byte)code;
+            input[at + 1] = (byte)(code >> 8);
+            input[at + 2] = (byte)(code >> 16);
+        }
+        reader(input).convert(file, WavImport.Channel.LINKED, p -> {});
+        ByteArrayOutputStream exported = new ByteArrayOutputStream();
+        Wave.export(file, 0, n, exported);
+        byte[] wav = exported.toByteArray();
+        ByteBuffer header = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+        check(header.getShort(34) == 24 && header.getShort(32) == 6, "24-bit stereo WAV");
+        check(Arrays.equals(Arrays.copyOfRange(input, 56, input.length),
+            Arrays.copyOfRange(wav, 44, wav.length)), "all 24 bits survive import and export");
+
+        ByteArrayOutputStream neutral = new ByteArrayOutputStream();
+        Wave.exportMixed(file, 0, n, null, 4096, neutral, p -> {}, new SpectralTone(0, n, n, null));
+        check(Arrays.equals(wav, neutral.toByteArray()), "neutral stereo spectral render preserves low bits");
+
+        File edit = File.createTempFile("sift-24-edit-", ".wav");
+        try {
+            TimeEdges edges = new TimeEdges(n, 17, n - 19);
+            edges.trim = true;
+            edges.fadeIn = 9;
+            edges.render(file, edit);
+            try (Wave.Reader r = new Wave.Reader(edit)) {
+                float[] pcm = new float[r.count * 2];
+                r.interleaved(pcm, r.count, 2);
+                for (int i = 0; i < r.count; i++)
+                    for (int c = 0; c < 2; c++) {
+                        int original = codes[((i + 17) * 2 + c) % codes.length];
+                        check(pcm[i * 2 + c] * 256 == Math.round(original * edges.gain(i + 17)),
+                            "trim and fade at 24-bit precision");
+                    }
+            }
+            byte[] legacy = Arrays.copyOf(Wave.header(3, 1, 16), 50);
+            legacy[44] = 3; legacy[47] = (byte)128; legacy[48] = (byte)255; legacy[49] = 127;
+            Files.write(file.toPath(), legacy);
+            exported.reset();
+            Wave.export(file, 0, 3, exported);
+            wav = exported.toByteArray();
+            header = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+            check(wav.length == 54 && header.getInt(4) == 46 && header.getInt(40) == 9 && wav[53] == 0,
+                "odd mono RIFF size and padding");
+            check(Arrays.equals(Arrays.copyOfRange(wav, 44, 53),
+                new byte[]{0, 3, 0, 0, 0, (byte)128, 0, (byte)255, 127}), "legacy take amplitude");
+            check(Arrays.equals(legacy, Files.readAllBytes(file.toPath())), "legacy file untouched");
+            Files.write(edit.toPath(), Arrays.copyOf(wav, 52));
+            try (RandomAccessFile raw = new RandomAccessFile(edit, "rw")) {
+                raw.write(Wave.header(0));
+            }
+            Wave.repair(edit);
+            try (Wave.Reader r = new Wave.Reader(edit)) {
+                check(r.bits == 24 && r.count == 2, "recover complete PCM24 frames");
+            }
+        } finally {
+            Files.deleteIfExists(edit.toPath());
+        }
+    }
+    static byte[] ultrasound(int rate, int frames) {
+        ByteBuffer b = ByteBuffer.allocate(44 + 2 * frames).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0x46464952).putInt(b.capacity() - 8).putInt(0x45564157);
+        b.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) 1);
+        b.putInt(rate).putInt(2 * rate).putShort((short) 2).putShort((short) 16);
+        b.putInt(0x61746164).putInt(frames * 2);
+        for (int i = 0; i < frames; i++)
+            b.putShort((short) Math.round(9000 * Math.cos(2 * Math.PI * 96000 * i / rate)));
+        return b.array();
+    }
+    static void ultrasonicRoundTrip(File file) throws Exception {
+        for (int rate : new int[] {256000, 384000}) {
+            int n = 48001;
+            byte[] source = ultrasound(rate, n);
+            WavImport wave = reader(source);
+            check(wave.outputFrames == n, "every ultrasonic frame retained");
+            wave.convert(file, WavImport.Channel.MONO, p -> {});
+            float[] audible = EditorTest.read(file);
+            double measured = 2 * EditorTest.projection(audible, 96000.0 * 48000 / rate, 0, 48000) / 48000;
+            check(Math.abs(measured - 9000) < 2, "ultrasound shifts to audible pitch");
+            ByteArrayOutputStream exported = new ByteArrayOutputStream();
+            Wave.exportAtRate(file, 0, n, null, 2048, exported, p -> {}, null, rate);
+            ByteBuffer result = ByteBuffer.wrap(exported.toByteArray()).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer original = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
+            check(result.getInt(24) == rate && result.getInt(28) == 3 * rate && result.getInt(40) == 3 * n,
+                "original-rate PCM24");
+            for (int i = 0; i < n; i++)
+                check(result.get(44 + i * 3) == 0
+                        && result.getShort(45 + i * 3) == original.getShort(44 + 2 * i),
+                    "original-rate PCM payload");
+        }
+    }
     public static void main(String[] args) throws Exception {
         File file = File.createTempFile("sift-import-", ".wav");
         try {
+            precision(file);
+            ultrasonicRoundTrip(file);
             for (int rate : new int[] {8000, 44100, 48000, 96000, 192000}) {
                 for (int fmt : new int[] {8, 16, 24, 32, -32}) {
                     byte[] data = stereo(rate, Math.abs(fmt), fmt < 0, 28001);
@@ -61,10 +160,10 @@ public final class WavImportTest {
                              WavImport.Channel.RIGHT, WavImport.Channel.MID, WavImport.Channel.SIDE}) {
                         WavImport r = reader(data);
                         r.convert(file, c, p -> {});
-                        short[] audio = EditorTest.read(file);
+                        float[] audio = EditorTest.read(file);
                         int expected = new int[] {8192, -4096, 2048, 6144}[j++];
                         check(audio.length == Math.round(28001 * 48000.0 / rate), "resampled duration");
-                        for (short value : audio)
+                        for (float value : audio)
                             check(value == expected, "channel or sample boundary error");
                     }
                 }
@@ -80,14 +179,14 @@ public final class WavImportTest {
             for (int i = 0; i < 96000; i++)
                 raw.putShort(56 + 4 * i, (short) (9000 * Math.sin(2 * Math.PI * 34000 * i / 96000)));
             reader(data).convert(file, WavImport.Channel.LEFT, p -> {});
-            short[] low = EditorTest.read(file);
+            float[] low = EditorTest.read(file);
             for (int i = 200; i < low.length - 200; i++)
                 check(Math.abs(low[i]) < 10, "decimation alias");
-            byte[] mono = Arrays.copyOf(Wave.header(2), 48);
+            byte[] mono = Arrays.copyOf(Wave.header(2, 1, 16), 48);
             mono[45] = 30;
             mono[47] = 60;
             reader(mono).convert(file, WavImport.Channel.MONO, p -> {});
-            check(Arrays.equals(EditorTest.read(file), new short[] {7680, 15360}), "exact mono import");
+            check(Arrays.equals(EditorTest.read(file), new float[] {7680, 15360}), "exact mono import");
             byte[] ext = stereo(48000, 24, false, 91);
             byte[] widened = new byte[ext.length + 24];
             System.arraycopy(ext, 0, widened, 0, 48);

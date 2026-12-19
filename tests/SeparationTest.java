@@ -59,7 +59,7 @@ public final class SeparationTest {
         check(rectangle.weights[middleBin] > .99, "bounding box comparison");
 
         File source = new File(dir, "take.wav");
-        short[] mixture = new short[count], wanted = new short[count], distractor = new short[count];
+        float[] mixture = new float[count], wanted = new float[count], distractor = new float[count];
         for (int i = 0; i < count; i++) {
             double t = i / (double) R;
             if (i < count * .35 || i > count * .65) {
@@ -80,13 +80,13 @@ public final class SeparationTest {
         ByteArrayOutputStream cropped = new ByteArrayOutputStream();
         Wave.export(source, first, last, lasso, cropped);
         byte[] wav = cropped.toByteArray();
-        check(wav.length == Wave.HEADER + (last - first) * 2, "spectral WAV length");
+        check(wav.length == Wave.HEADER + (last - first) * 3 + ((last - first) & 1), "spectral WAV length");
         double signal = 0, noise = 0;
         for (int i = first; i < last; i++) {
             if (i < first + Spectrum.N || i > last - Spectrum.N)
                 continue;
-            int at = Wave.HEADER + 2 * (i - first);
-            short sample = (short) ((wav[at] & 255) | wav[at + 1] << 8);
+            int at = Wave.HEADER + 3 * (i - first);
+            float sample = Wave.unpack24(wav, at);
             signal += wanted[i] * (double) wanted[i];
             noise += Math.pow(sample - wanted[i], 2);
         }
@@ -102,10 +102,10 @@ public final class SeparationTest {
             check(
                 back.regions[0].sample(i) == lasso.sample(i) && back.regions[0].height(i) == lasso.height(i),
                 "saved lasso vertices");
-        int[] sum = new int[count];
+        double[] sum = new double[count];
         double aError = 0, bError = 0;
         for (int slot = 1; slot <= 3; slot++) {
-            short[] pcm = new short[count];
+            float[] pcm = new float[count];
             try (Wave.Reader in = new Wave.Reader(new File(dir, Analysis.FILES[slot]))) {
                 in.read(pcm, count);
             }
@@ -180,7 +180,7 @@ public final class SeparationTest {
     }
     private static void playbackLevels(File dir) throws Exception {
         File file = new File(dir, "levels.wav");
-        short[] samples = new short[Wave.RATE];
+        float[] samples = new float[Wave.RATE];
         for (int i = 0; i < samples.length; i++)
             samples[i] = (short) (i % 2 == 0 ? 20 : -20);
         try (Wave.Writer out = new Wave.Writer(file)) {
@@ -216,8 +216,8 @@ public final class SeparationTest {
         // C is a new material outside both marked examples.
         Random random = new Random(713);
         int count = 8 * R + 713;
-        short[] mixed = new short[count], insect = new short[count], flyover = new short[count],
-                transientSound = new short[count];
+        float[] mixed = new float[count], insect = new float[count], flyover = new float[count],
+                transientSound = new float[count];
         double phase = 0, filtered = 0;
         for (int i = 0; i < count; i++) {
             double t = (double) i / R;
@@ -240,14 +240,14 @@ public final class SeparationTest {
         int[] refs = {R / 4, R, R * 3, R * 5};
         Analysis.Result res = Analysis.run(source, manual, refs, p -> {});
         check(Arrays.equals(res.refs, refs), "example sample positions");
-        short[][] layers = new short[3][count];
+        float[][] layers = new float[3][count];
         for (int i = 0; i < 3; i++)
             try (Wave.Reader in = new Wave.Reader(new File(manual, Analysis.FILES[i + 1]))) {
                 check(in.count == count, "output length");
                 in.read(layers[i], count);
             }
         double[] energy = new double[3], error = new double[3], baseline = new double[3];
-        short[][] truth = {insect, flyover, transientSound};
+        float[][] truth = {insect, flyover, transientSound};
         for (int i = 0; i < count; i++) {
             check(mixed[i] == layers[0][i] + layers[1][i] + layers[2][i], "sum at " + i);
             for (int k = 0; k < 3; k++) {
@@ -271,18 +271,18 @@ public final class SeparationTest {
             "saved index");
         ByteArrayOutputStream excerpt = new ByteArrayOutputStream();
         Wave.export(source, 471, 1489, excerpt);
-        check(excerpt.size() == 44 + 2 * (1489 - 471), "excerpt header length");
+        check(excerpt.size() == 44 + 3 * (1489 - 471), "excerpt header length");
         byte[] bytes = excerpt.toByteArray();
         for (int i = 471; i < 1489; i++) {
-            int at = 44 + (i - 471) * 2;
-            check((short) ((bytes[at] & 255) | (bytes[at + 1] << 8)) == mixed[i], "excerpt PCM");
+            int at = 44 + (i - 471) * 3;
+            check(Wave.unpack24(bytes, at) == mixed[i], "excerpt PCM");
         }
     }
     private static void boundaries(File dir) throws Exception {
         for (int count : new int[] {1, 1024, 2048, 4599}) {
             File run = new File(dir, "edge-" + count);
             check(run.mkdir(), "edge dir");
-            short[] original = new short[count];
+            float[] original = new float[count];
             if (count > 1) {
                 original[0] = -32768;
                 original[count - 1] = 32767;
@@ -292,10 +292,10 @@ public final class SeparationTest {
                 f.put(original, count);
             }
             Analysis.run(wav, run, Takes.AUTO, p -> {});
-            int[] sum = new int[count];
+            double[] sum = new double[count];
             for (int k = 1; k <= 3; k++)
                 try (Wave.Reader in = new Wave.Reader(new File(run, Analysis.FILES[k]))) {
-                    short[] layer = new short[count];
+                    float[] layer = new float[count];
                     check(in.read(layer, count) == count, "short take length");
                     for (int i = 0; i < count; i++)
                         sum[i] += layer[i];
@@ -309,13 +309,13 @@ public final class SeparationTest {
         check(take.mkdir(), "recovery dir");
         File part = new File(take, "capture.part");
         try (FileOutputStream raw = new FileOutputStream(part)) {
-            raw.write(Wave.header(0));
+            raw.write(Wave.header(0, 1, 16));
             raw.write(new byte[] {42, 0, 17, 0, 1});
         }
         Takes.recover(root);
         File saved = new File(take, "take.wav");
         try (Wave.Reader in = new Wave.Reader(saved)) {
-            short[] data = new short[2];
+            float[] data = new float[2];
             check(in.count == 2 && in.read(data, 2) == 2 && data[1] == 17, "crash recovery");
         }
     }

@@ -176,9 +176,12 @@ final class SpectralRegion {
             this(Spectrum.N);
         }
         Mask(int size) {
+            this(size, size / 2);
+        }
+        Mask(int size, int step) {
             this.size = size;
-            hop = size / 2;
-            bins = hop + 1;
+            hop = step;
+            bins = size / 2 + 1;
             weights = new double[bins];
         }
         private final double[] crossings = new double[size()];
@@ -186,7 +189,7 @@ final class SpectralRegion {
         void at(int center) {
             Arrays.fill(weights, 0);
             if (cells != null) {
-                cells.weights(center, size, weights);
+                cells.weights(center, size, hop, weights);
                 return;
             }
             int left = Math.max(start, center - hop / 2);
@@ -291,14 +294,14 @@ final class SpectralRegion {
         private final Spectrum fft;
         private final Mask mask;
         private final double[] magnitude, tail;
-        private final short[] block;
+        private final float[] block;
         private int center, offset;
         Excerpt(Wave.Reader source, int from, int size) throws IOException {
             fft = new Spectrum(size);
             mask = new Mask(size);
             magnitude = new double[fft.bins];
             tail = new double[fft.hop];
-            block = new short[fft.hop];
+            block = new float[fft.hop];
             this.source = source;
             center = from - from % fft.hop;
             fft.seekCenter(source, center);
@@ -317,15 +320,15 @@ final class SpectralRegion {
             }
             fft.transform(fft.re, fft.im, true);
             for (int i = 0; i < fft.hop; i++) {
-                long sample = Math.round(tail[i] + fft.re[i] * fft.window[i]);
-                block[i] = (short) Math.max(-32768, Math.min(32767, sample));
+                double sample = tail[i] + fft.re[i] * fft.window[i];
+                block[i] = Wave.quantize(sample);
                 tail[i] = fft.re[i + fft.hop] * fft.window[i + fft.hop];
             }
             center += fft.hop;
             offset = 0;
         }
 
-        int read(short[] out, int length) throws IOException {
+        int read(float[] out, int length) throws IOException {
             int written = 0;
             while (written < length) {
                 if (offset == block.length)

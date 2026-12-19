@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <application android:label="s3g SIFT" android:icon="@drawable/sift" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+    <application android:label="s3g SIFT" android:icon="@drawable/sift" android:roundIcon="@drawable/sift" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
         <activity android:name=".SiftActivity" android:exported="true" android:launchMode="singleTop" android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>

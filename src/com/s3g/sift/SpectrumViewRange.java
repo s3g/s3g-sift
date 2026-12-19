@@ -74,6 +74,9 @@ final class SpectrumViewRange {
         return detail(file, Spectrum.N, Overlap.SEVEN_EIGHTHS, cancelled);
     }
     byte[] detail(File file, int size, Overlap overlap, BooleanSupplier cancelled) throws IOException {
+        return detail(file, size, overlap, cancelled, null);
+    }
+    byte[] detail(File file, int size, Overlap overlap, BooleanSupplier cancelled, SpectralTone tone) throws IOException {
         if (cancelled.getAsBoolean())
             return null;
         Spectrum fft = new Spectrum(size);
@@ -91,12 +94,18 @@ final class SpectrumViewRange {
 
         double[] magnitude = new double[fft.bins];
         try (Wave.Reader in = new Wave.Reader(file); Spectrum.Pair pair = new Spectrum.Pair(in, fft)) {
+            SpectralStream.Gains filter = tone == null ? null : tone.open(pair);
+            double[] gains = filter == null ? null : new double[fft.bins];
             int first = (from / step) * step;
             Spectrum.Pair.Display frames = pair.new Display(first, step);
             for (int center = first; center < to + step / 2; center += step) {
                 if (cancelled.getAsBoolean())
                     return null;
                 frames.read(magnitude);
+                if (filter != null) {
+                    filter.compute(magnitude, center, gains);
+                    for (int k = 0; k < gains.length; k++) magnitude[k] *= gains[k];
+                }
                 int x0 = Math.max(0, (int) Math.floor(WIDTH * timeFraction(center - step / 2)));
                 int x1 = Math.min(WIDTH, (int) Math.ceil(WIDTH * timeFraction(center + step / 2)));
                 if (x1 <= x0)

@@ -11,14 +11,13 @@ public final class LensPeelTest {
         Wave.export(audio,first,end,null,4096,out,p -> {},mix);
         return out.toByteArray();
     }
-    static int pcm(byte[] wav,int i) {
-        int j = Wave.HEADER + 2*i;
-        return (short)((wav[j]&255) | wav[j+1]<<8);
+    static float pcm(byte[] wav,int i) {
+        return Wave.unpack24(wav, Wave.HEADER + 3*i);
     }
     static void run(File dir) throws Exception {
         int n = 2*Wave.RATE, size = 4096;
         File wav = new File(dir,"stereo.wav");
-        short[] stereo = new short[2*n];
+        float[] stereo = new float[2*n];
         for (int i=0; i<n; i++) {
             double t = i/(double)Wave.RATE;
             double phase = 2*Math.PI*(350*t+16*t*t);
@@ -41,12 +40,12 @@ public final class LensPeelTest {
         List<Occurrences.Item> items = Collections.singletonList(new Occurrences.Item(0,n,null,true));
         Peel part = new Peel(items,left,0,-60), rest = new Peel(items,left,-60,0);
         byte[] a = render(wav,0,n,part), b = render(wav,0,n,rest), both = render(wav,0,n,new Peel(items,left,0,0));
-        long leftPow=0, rightPow=0;
+        double leftPow=0, rightPow=0;
         for (int i=0; i<n*2; i++) {
             check(Math.abs(pcm(both,i)-stereo[i])<=1,"unity reconstruction");
             check(Math.abs(pcm(a,i)+pcm(b,i)-stereo[i])<=1,"complement reconstruction");
             if (i>size*2 && i<(n-size)*2) {
-                long v = pcm(a,i);
+                double v = pcm(a,i);
                 if ((i&1)==0) leftPow+=v*v; else rightPow+=v*v;
             }
         }
@@ -54,10 +53,10 @@ public final class LensPeelTest {
         int from=7181;
         byte[] chunk=render(wav,from,from+5231,part);
         check(Arrays.equals(Arrays.copyOfRange(chunk,Wave.HEADER,chunk.length),
-            Arrays.copyOfRange(a,Wave.HEADER+from*4,Wave.HEADER+(from+5231)*4)),"audition seek / export alignment");
+            Arrays.copyOfRange(a,Wave.HEADER+from*6,Wave.HEADER+(from+5231)*6)),"audition seek / export alignment");
         Peel.Live live = new Peel.Live(part);
         try (Wave.Selected preview = new Wave.Selected(wav,0,null,size,live)) {
-            short[] block = new short[8192];
+            float[] block = new float[8192];
             preview.read(block,4096);
             for (int i=0;i<block.length;i++) check(block[i]==pcm(a,i),"preview equals exported match");
             live.mix = rest;

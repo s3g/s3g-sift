@@ -8,18 +8,30 @@ import java.util.*;
 final class SpectralPaint {
     enum Blend { NEW, ADD, SUBTRACT }
     final int size, hop, bins, total, frames, low, high, threshold;
-    final ByteBuffer index;
-    SpectralPaint(File file, int total, int size, int lowHz, int highHz, int floorDb) throws IOException {
+    private ByteBuffer index;
+    private Spectrum.Pair detail;
+    private final LinkedHashMap<Integer, byte[][]> tiles = new LinkedHashMap<>(16, .75f, true);
+    private double[] magnitude;
+    private SpectralPaint(int total, int size, int hop, int lowHz, int highHz, int floorDb)
+        throws IOException {
         this.size = size;
-        hop = size / 2;
-        bins = hop + 1;
+        this.hop = hop;
+        bins = size / 2 + 1;
         this.total = total;
         frames = (total + hop - 1) / hop;
         low = lowHz <= 0 ? 0 : (int) Math.ceil(lowHz * (double) size / Wave.RATE + .5);
-        high = highHz >= Wave.RATE / 2 ? hop : (int) Math.floor(highHz * (double) size / Wave.RATE - .5);
+        high = highHz >= Wave.RATE / 2 ? bins - 1 : (int) Math.floor(highHz * (double) size / Wave.RATE - .5);
         threshold = 192 + floorDb * 2;
         if (low > high)
             throw new IOException("Frequency range is narrower than an FFT bin");
+    }
+    SpectralPaint(Spectrum.Pair detail, int lowHz, int highHz, int floorDb) throws IOException {
+        this(detail.count, detail.first.size, detail.first.size / 8, lowHz, highHz, floorDb);
+        this.detail = detail;
+        magnitude = new double[bins];
+    }
+    SpectralPaint(File file, int total, int size, int lowHz, int highHz, int floorDb) throws IOException {
+        this(total, size, size / 2, lowHz, highHz, floorDb);
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             if (in.length() != (long) frames * bins)
                 throw new IOException("Incomplete spectral index");
@@ -33,7 +45,29 @@ final class SpectralPaint {
         return level(f, k) >= threshold;
     }
     private int level(int f, int k) {
-        return index.get(f * bins + k) & 255;
+        if (index != null)
+            return index.get(f * bins + k) & 255;
+        // Visit only the frames the gesture queries. Keep bounded tiles when a wand
+        // follows a long connected sound or a field take is zoomed out.
+        int id = f / 32;
+        byte[][] tile = tiles.get(id);
+        if (tile == null) {
+            try {
+                int first = id * 32;
+                tile = new byte[Math.min(32, frames - first)][bins];
+                Spectrum.Pair.Display display = detail.new Display(first * hop, hop);
+                for (byte[] row : tile) {
+                    display.read(magnitude);
+                    Occurrences.encodeFrame(magnitude, row, size);
+                }
+                if (tiles.size() >= 12)
+                    tiles.remove(tiles.keySet().iterator().next());
+                tiles.put(id, tile);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return tile[f % 32][k] & 255;
     }
     BitSet brush(int[] samples, float[] bands, int radiusTime, float radiusBand, boolean gate) {
         BitSet out = new BitSet();
@@ -198,7 +232,7 @@ final class SpectralPaint {
         if (blend != Blend.NEW && previous != null) {
             mask = new BitSet();
             SpectralCells cells = previous.cells;
-            if (cells != null && cells.size == size && cells.origin % hop == 0) {
+            if (cells != null && cells.size == size && cells.hop == hop && cells.origin % hop == 0) {
                 int offset = (cells.origin / hop) * bins;
                 for (int p = cells.bits.nextSetBit(0); p >= 0;) {
                     int q = cells.bits.nextClearBit(p);
@@ -208,7 +242,7 @@ final class SpectralPaint {
                     p = cells.bits.nextSetBit(q);
                 }
             } else {
-                SpectralRegion.Mask old = previous.new Mask(size);
+                SpectralRegion.Mask old = previous.new Mask(size, hop);
                 for (int row = frame(previous.start); row <= frame(previous.end); row++) {
                     old.at(row * hop);
                     for (int k = 0; k < bins; k++)
@@ -222,7 +256,7 @@ final class SpectralPaint {
                 mask.andNot(stroke);
         } else if (blend == Blend.SUBTRACT)
             return null;
-        SpectralCells cells = SpectralCells.from(mask, size, total);
+        SpectralCells cells = SpectralCells.from(mask, size, hop, total);
         return cells == null ? null : new SpectralRegion(cells);
     }
 }

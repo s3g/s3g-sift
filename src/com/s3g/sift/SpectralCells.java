@@ -15,10 +15,10 @@ final class SpectralCells {
             p++;
         return p;
     }
-    private SpectralCells(int size, int origin, int start, int end, int min, int max, BitSet bits) {
+    private SpectralCells(int size, int hop, int origin, int start, int end, int min, int max, BitSet bits) {
         this.size = size;
-        hop = size / 2;
-        bins = hop + 1;
+        this.hop = hop;
+        bins = size / 2 + 1;
         this.origin = origin;
         this.start = start;
         this.end = end;
@@ -27,10 +27,12 @@ final class SpectralCells {
         this.bits = bits;
     }
     static SpectralCells from(BitSet source, int size, int total) {
+        return from(source, size, size / 2, total);
+    }
+    static SpectralCells from(BitSet source, int size, int hop, int total) {
         if (source.isEmpty())
             return null;
-        int hop = size / 2, bins = hop + 1, first = source.nextSetBit(0) / bins,
-            last = (source.length() - 1) / bins;
+        int bins = size / 2 + 1, first = source.nextSetBit(0) / bins, last = (source.length() - 1) / bins;
         BitSet cropped = source.get(first * bins, (last + 1) * bins);
         int min = bins, max = 0;
         for (int p = cropped.nextSetBit(0); p >= 0;) {
@@ -41,7 +43,7 @@ final class SpectralCells {
         }
         int end = (last + 1) * hop >= total ? total : Math.min(total, last * hop + hop / 2);
         return new SpectralCells(
-            size, first * hop, Math.max(0, first * hop - hop / 2), end, min, max, cropped);
+            size, hop, first * hop, Math.max(0, first * hop - hop / 2), end, min, max, cropped);
     }
     SpectralCells warped(Variations.Warp warp) {
         int a = warp.at(start), b = warp.at(end),
@@ -62,13 +64,14 @@ final class SpectralCells {
                 p = bits.nextSetBit(q);
             }
         }
-        return new SpectralCells(size, center, a, b, minBin, maxBin, grid);
+        return new SpectralCells(size, hop, center, a, b, minBin, maxBin, grid);
     }
     SpectralCells clipped(int from, int to) {
-        return new SpectralCells(size, origin, Math.max(start, from), Math.min(end, to), minBin, maxBin, bits);
+        return new SpectralCells(
+            size, hop, origin, Math.max(start, from), Math.min(end, to), minBin, maxBin, bits);
     }
     SpectralCells shifted(int delta) {
-        return new SpectralCells(size, origin + delta, start + delta, end + delta, minBin, maxBin, bits);
+        return new SpectralCells(size, hop, origin + delta, start + delta, end + delta, minBin, maxBin, bits);
     }
     float edge(int k, boolean upper) {
         return SpectralRegion.heightForHz(
@@ -84,15 +87,15 @@ final class SpectralCells {
         int k = (int) Math.round(SpectralRegion.hzForHeight(height) * size / Wave.RATE);
         return sample >= start && sample < end && k >= 0 && k < bins && bits.get(rowAt(sample) * bins + k);
     }
-    void weights(int center, int target, double[] weights) {
-        int th = target / 2, lo = Math.max(start, center - th / 2), hi = Math.min(end, center + th / 2);
+    void weights(int center, int target, int step, double[] weights) {
+        int th = target / 2, lo = Math.max(start, center - step / 2), hi = Math.min(end, center + step / 2);
         if (lo >= hi)
             return;
         int first = rowAt(lo), last = rowAt(hi - 1);
         for (int r = first; r <= last; r++) {
             int a = Math.max(lo, origin + r * hop - hop / 2),
                 b = Math.min(hi, r == rows() - 1 ? end : origin + r * hop + hop / 2);
-            double fraction = (b - a) / (double) th;
+            double fraction = (b - a) / (double) step;
             if (fraction <= 0)
                 continue;
             int base = r * bins;
@@ -117,7 +120,7 @@ final class SpectralCells {
         }
     }
     void write(DataOutput out) throws IOException {
-        out.writeInt(size);
+        out.writeInt(hop == size / 8 ? -size : size);
         out.writeInt(origin);
         out.writeInt(start);
         out.writeInt(end);
@@ -128,10 +131,14 @@ final class SpectralCells {
     static SpectralCells read(DataInput in, int total) throws IOException {
         int size = in.readInt(), origin = in.readInt(), start = in.readInt(), end = in.readInt(),
             length = in.readInt();
-        if (!Spectrum.supported(size) || start < 0 || start >= end || end > total
-            || Math.abs((long) origin - start) > size / 2)
+        boolean dense = size < 0;
+        if (dense)
+            size = -size;
+        if (!(Spectrum.supported(size) || dense && (size == 512 || size == 1024)) || start < 0 || start >= end
+            || end > total || Math.abs((long) origin - start) > size / 2)
             throw new IOException("Invalid cell selection");
-        int hop = size / 2, bins = hop + 1, cap = (int) (((long) (end - start) / hop + 3) * bins + 7 >> 3);
+        int hop = dense ? size / 8 : size / 2, bins = size / 2 + 1,
+            cap = (int) (((long) (end - start) / hop + 3) * bins + 7 >> 3);
         if (length <= 0 || length > cap)
             throw new IOException("Invalid selection data");
         byte[] data = new byte[length];
@@ -150,6 +157,6 @@ final class SpectralCells {
             max = Math.max(max, k + q - p - 1);
             p = bits.nextSetBit(q);
         }
-        return new SpectralCells(size, origin, start, end, min, max, bits);
+        return new SpectralCells(size, hop, origin, start, end, min, max, bits);
     }
 }

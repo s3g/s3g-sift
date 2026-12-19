@@ -18,6 +18,17 @@ final class FieldView extends View {
     private SpectrumTiles.Image atlas, overview;
     private int cacheEpoch, workerEpoch = -1, displayWidth;
     private EventBed displayedEvents;
+    private SpectrumTiles.Image toneSource, toneImage;
+    private SpectralTone.Settings toneSettings;
+    private SpectrumViewRange toneView;
+    private Bitmap toneDetail;
+    private volatile int toneRevision;
+    private Runnable pendingTone;
+    private boolean toneQueued, onToneTrack;
+    private SpectralTone toneDrag;
+    private int initialTone;
+    private float toneDownX;
+    private final RectF toneTrack = new RectF();
     private SpectrumViewRange view, pinchStart;
     private boolean navigating;
     private double pinchDistance, pinchTime, pinchBand;
@@ -45,6 +56,25 @@ final class FieldView extends View {
         setContentDescription("Take spectrogram. Choose a tool on the lower Select page.");
         gpu = new GpuSpectrum(c, this);
     }
+    int viewFirst() {
+        return view == null ? 0 : view.from;
+    }
+    int viewLast() {
+        return view == null ? app.frames : view.to;
+    }
+    int displayFft() {
+        return app.compose.brush != null ? app.compose.brush.fft
+                                         : app.detailSelection() ? app.selectionFFT : app.fftSize();
+    }
+    SpectrumViewRange.Overlap displayOverlap() {
+        return app.compose.brush == null && !app.detailSelection() ? app.displayOverlap
+                                                                   : SpectrumViewRange.Overlap.SEVEN_EIGHTHS;
+    }
+    void arrangeExtent() {
+        int total = app.timeline();
+        if (total > 0 && view != null && view.total != total)
+            showTake(total);
+    }
     void showTake(int total) {
         dragging = navigating = false;
         view = null;
@@ -68,6 +98,8 @@ final class FieldView extends View {
         resolutionChanged();
     }
     void close() {
+        toneRevision++;
+        if (pendingTone != null) removeCallbacks(pendingTone);
         gpu.close();
         revision++;
         if (pending != null)
@@ -111,7 +143,7 @@ final class FieldView extends View {
         if (pending != null)
             removeCallbacks(pending);
         int width = Math.max(1, Math.min(4096, gpu.getWidth()));
-        int hop = app.displayOverlap.step(app.fftSize());
+        int hop = displayOverlap().step(displayFft());
         boolean useGpu = !gpu.failed;
         boolean needAtlas = useGpu && next != null && (atlas == null || !atlas.covers(next, width, hop));
         if (needAtlas && overview != null && overview.covers(next, width, hop)) {
@@ -122,8 +154,8 @@ final class FieldView extends View {
             final int epoch = cacheEpoch;
             final StereoLens.Mode mode = app.lens.mode;
             final File wav = app.source();
-            final int size = app.fftSize();
-            final SpectrumViewRange.Overlap overlap = app.displayOverlap;
+            final int size = displayFft();
+            final SpectrumViewRange.Overlap overlap = displayOverlap();
             pending = () -> renderer.execute(() -> {
                 try {
                     if (useGpu) {
@@ -208,6 +240,53 @@ final class FieldView extends View {
         pen.setTextSize(size);
         canvas.drawText(text, x, y, pen);
     }
+    // Keep the unprocessed atlas resident in Java so dragging never re-reads the WAV on Vulkan.
+    private void previewTone(SpectrumTiles.Image raw) {
+        SpectralTone tone = app.tone;
+        SpectralTone.Settings settings = tone == null || tone.bypass || tone.settings.neutral ? null : tone.settings;
+        SpectrumViewRange range = view;
+        if (settings == null) { raw = null; range = null; }
+        if (settings == toneSettings && raw == toneSource && range == toneView) return;
+        if (toneQueued && settings != null && raw == toneSource && range == toneView) return;
+        toneQueued = false;
+        if (raw != toneSource || range != toneView || settings == null) { toneImage = null; toneDetail = null; }
+        toneSettings = settings;
+        toneSource = raw;
+        toneView = range;
+        int ticket = ++toneRevision;
+        if (pendingTone != null) removeCallbacks(pendingTone);
+        if (settings == null || range == null || raw == null && !gpu.failed) return;
+        SpectrumTiles.Image source = raw;
+        SpectrumViewRange viewport = range;
+        SpectralTone snapshot = tone.snapshot();
+        int size = app.fftSize();
+        File wav = app.source();
+        SpectrumViewRange.Overlap overlap = app.displayOverlap;
+        toneQueued = true;
+        pendingTone = () -> renderer.execute(() -> {
+            try {
+                Bitmap raster = null;
+                SpectrumTiles.Image graded = null;
+                if (ticket != toneRevision) return;
+                if (source != null) graded = source.preview(snapshot, () -> ticket != toneRevision);
+                else {
+                    byte[] data = viewport.detail(wav, size, overlap, () -> ticket != toneRevision, snapshot);
+                    if (data != null) raster = bitmap(data, SpectrumViewRange.WIDTH, SpectrumViewRange.ROWS);
+                }
+                Bitmap image = raster;
+                SpectrumTiles.Image atlas = graded;
+                post(() -> {
+                    if (ticket != toneRevision) return;
+                    toneQueued = false;
+                    toneDetail = image; toneImage = atlas;
+                    invalidate();
+                });
+            } catch (IOException e) {
+                post(() -> { if (ticket == toneRevision) { toneQueued = false; app.notice("Could not read tone preview"); } });
+            }
+        });
+        postDelayed(pendingTone, 24);
+    }
     private Canvas canvas;
     @Override
     protected void onDraw(Canvas c) {
@@ -220,6 +299,8 @@ final class FieldView extends View {
         SpectrumTiles.Image current = atlas;
         if (current != null && view != null && (view.from < current.from || view.to > current.to))
             current = overview;
+        previewTone(gpu.failed ? null : current);
+        if (toneImage != null) current = toneImage;
         boolean gpuVisible = !live && app.result != null && current != null && view != null &&
             gpu.present(current, view, app.exactSearch, app.similarity, app.lens);
         if (!gpuVisible) {
@@ -246,11 +327,13 @@ final class FieldView extends View {
             pen.setFilterBitmap(true);
             c.save();
             c.clipRect(plot);
-            if (!gpuVisible && detail != null)
+            if (!gpuVisible && toneDetail != null)
+                c.drawBitmap(toneDetail, null, plot, pen);
+            else if (!gpuVisible && detail != null)
                 c.drawBitmap(detail, null, plot, pen);
             else if (!gpuVisible)
                 c.drawBitmap(fullDetail != null ? fullDetail : image, null,
-                    new RectF(x(0), y(1), x(view.total), y(0)), pen);
+                    new RectF(x(0), y(1), x(app.frames), y(0)), pen);
             EventBed events = app.separating || app.eventGroup() || app.selectedLayer >= EventBed.EVENTS
                 ? app.eventBed : null;
             if (events != displayedEvents) {
@@ -266,7 +349,7 @@ final class FieldView extends View {
                 }
             }
             if (eventOverlay != null)
-                c.drawBitmap(eventOverlay, null, new RectF(x(0), y(1), x(view.total), y(0)), pen);
+                c.drawBitmap(eventOverlay, null, new RectF(x(0), y(1), x(app.frames), y(0)), pen);
             c.restore();
             int[] hz = {25, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000};
             float previous = Float.POSITIVE_INFINITY;
@@ -277,8 +360,11 @@ final class FieldView extends View {
                 previous = line;
                 ink(0x503a453b);
                 c.drawLine(plot.left, line, plot.right, line, pen);
-                label(f < 1000 ? Integer.toString(f) : (f / 1000) + "k", pad, line + 3 * s, 10 * s,
-                    SiftActivity.MUTED);
+                int axisHz = (int) Math.round(f * (double) app.captureRate / Wave.RATE);
+                label(axisHz < 1000 ? Integer.toString(axisHz)
+                                    : axisHz % 1000 == 0 ? axisHz / 1000 + "k"
+                                                         : String.format(Locale.US, "%.1fk", axisHz / 1000.0),
+                    pad, line + 3 * s, 10 * s, SiftActivity.MUTED);
             }
             c.save();
             c.clipRect(plot);
@@ -369,13 +455,254 @@ final class FieldView extends View {
             label(leftTime, plot.left, plot.bottom + 12 * s, 10 * s, SiftActivity.MUTED);
             label(rightTime, plot.right - pen.measureText(rightTime), plot.bottom + 12 * s, 10 * s,
                 SiftActivity.MUTED);
+            if (app.compose.arranging())
+                drawClips(s);
+            if (app.compose.brush != null)
+                drawStrokes(s);
+            if (app.captureRate != Wave.RATE)
+                label("Source Hz · " + WavImport.expansion(app.captureRate) + " slow", plot.left + 4 * s,
+                    plot.top + 12 * s, 10 * s, SiftActivity.MINT);
+            if (app.tone != null) drawTone(s);
+            if (app.placement != null) drawPaste(app.placement, s);
+            if (app.edges != null) drawEdges(app.edges, s);
             if (!view.full()) {
-                String span = String.format(Locale.US, "%.0f – %.0f Hz", SpectralRegion.hzForHeight(view.low),
-                    SpectralRegion.hzForHeight(view.high));
+                String span = String.format(Locale.US, "%.0f – %.0f Hz",
+                    SpectralRegion.hzForHeight(view.low) * app.captureRate / Wave.RATE,
+                    SpectralRegion.hzForHeight(view.high) * app.captureRate / Wave.RATE);
                 label(span, plot.centerX() - pen.measureText(span) / 2, plot.bottom + 12 * s, 10 * s,
                     SiftActivity.MUTED);
             }
         }
+    }
+    private int movingClip = -1, dragTime, ghostTime, ghostPitch;
+    private float dragHz;
+    private boolean movedClip, resumeMix, painting;
+    private float eventHz(float py) {
+        return (float) SpectralRegion.hzForHeight(view.bandAt(unit((plot.bottom - py) / plot.height())));
+    }
+    private RectF clipRect(Arrangement.Clip c, int at, int pitch) {
+        double lo = c.pitched ? c.low * Math.pow(2, pitch / 12.0) : c.low + pitch;
+        double hi = c.pitched ? c.high * Math.pow(2, pitch / 12.0) : c.high + pitch;
+        return new RectF(x(at), y(SpectralRegion.heightForHz(Math.min(24000, Math.max(0, hi)))),
+            Math.max(x(at) + 2, x(at + c.length)),
+            y(SpectralRegion.heightForHz(Math.max(0, Math.min(24000, lo)))));
+    }
+    private void drawClips(float s) {
+        Arrangement a = app.compose.scene;
+        canvas.save();
+        canvas.clipRect(plot);
+        if (app.compose.loop && app.compose.loopTo > app.compose.loopFrom)
+            range(
+                app.compose.loopFrom, app.compose.loopTo, plot.bottom - 13 * s, SiftActivity.MINT, "Loop", s);
+        for (int i = 0; i < a.clips.size(); i++) {
+            Arrangement.Clip c = a.clips.get(i);
+            boolean moving = i == movingClip && movedClip;
+            RectF r =
+                clipRect(c, moving ? ghostTime : c.at, moving ? ghostPitch : c.pitched ? c.semis : c.hz);
+            boolean focus = i == a.selected;
+            ink(focus ? 0x408ee6ce : 0x30efa75e);
+            canvas.drawRect(r, pen);
+            ink(focus ? SiftActivity.MINT : 0xffefa75e);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth((focus ? 2 : 1) * s);
+            canvas.drawRect(r, pen);
+            pen.setStyle(Paint.Style.FILL);
+            pen.setStrokeWidth(0);
+            label(Integer.toString(i + 1), r.left + 3 * s, r.top + 12 * s, 11 * s,
+                focus ? SiftActivity.MINT : 0xffefa75e);
+        }
+        canvas.restore();
+    }
+    private void drawStrokes(float s) {
+        canvas.save();
+        canvas.clipRect(plot);
+        for (DetailAudio.Stroke stroke : app.compose.brush.strokes) {
+            outline.rewind();
+            for (int j = 0; j < stroke.time.length; j++) {
+                float px = x(stroke.time[j]), py = y(SpectralRegion.heightForHz(stroke.hz[j]));
+                if (j == 0)
+                    outline.moveTo(px, py);
+                else
+                    outline.lineTo(px, py);
+            }
+            ink(0x80ffb365);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(3 * s);
+            canvas.drawPath(outline, pen);
+            pen.setStyle(Paint.Style.FILL);
+            pen.setStrokeWidth(0);
+            if (stroke.time.length == 1)
+                canvas.drawCircle(x(stroke.time[0]), y(SpectralRegion.heightForHz(stroke.hz[0])), 3 * s, pen);
+        }
+        if (painting && points > 0) {
+            ink(SiftActivity.MINT);
+            for (int i = 0; i < points; i++) {
+                if (i > 0)
+                    canvas.drawLine(
+                        x(strokeTime[i - 1]), y(strokeBand[i - 1]), x(strokeTime[i]), y(strokeBand[i]), pen);
+            }
+            canvas.drawCircle(
+                x(strokeTime[points - 1]), y(strokeBand[points - 1]), toolRadiusPixels(), penOutline());
+            pen.setStyle(Paint.Style.FILL);
+        }
+        canvas.restore();
+    }
+    private Paint penOutline() {
+        pen.setStyle(Paint.Style.STROKE);
+        return pen;
+    }
+    private boolean composeTouch(MotionEvent e) {
+        int action = e.getActionMasked(), t = sample(e.getX());
+        float hz = eventHz(e.getY());
+        if (action == MotionEvent.ACTION_DOWN && !plot.contains(e.getX(), e.getY()))
+            return false;
+        if (app.compose.brush != null) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                painting = true;
+                points = 0;
+                point(e.getX(), e.getY());
+            } else if (painting && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
+                for (int i = 0; i < e.getHistorySize(); i++)
+                    point(e.getHistoricalX(i), e.getHistoricalY(i));
+                point(e.getX(), e.getY());
+                if (action == MotionEvent.ACTION_UP) {
+                    painting = false;
+                    float radius = toolRadiusPixels();
+                    int rt = Math.max(1, Math.round(radius * (view.to - view.from) / plot.width()));
+                    int rf = Math.max(1,
+                        Math.round(Math.abs(eventHz(e.getY() - radius) - eventHz(e.getY() + radius)) * .5f));
+                    app.compose.paint(
+                        Arrays.copyOf(strokeTime, points), Arrays.copyOf(strokeBand, points), rt, rf);
+                    performClick();
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL)
+                painting = false;
+            invalidate();
+            return true;
+        }
+        Arrangement a = app.compose.scene;
+        if (action == MotionEvent.ACTION_DOWN) {
+            movingClip = -1;
+            movedClip = false;
+            dragTime = t;
+            dragHz = hz;
+            downX = e.getX();
+            downY = e.getY();
+            resumeMix = app.playing();
+            for (int pass = 0; pass < a.clips.size(); pass++) {
+                int i = Math.floorMod(a.selected - pass, a.clips.size());
+                Arrangement.Clip c = a.clips.get(i);
+                RectF r = clipRect(c, c.at, c.pitched ? c.semis : c.hz);
+                r.inset(-4, -6);
+                if (r.contains(e.getX(), e.getY())) {
+                    app.stopAudio();
+                    app.compose.select(i);
+                    movingClip = i;
+                    break;
+                }
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            movingClip = -1;
+            movedClip = false;
+        } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            if (movingClip >= 0 && movingClip < a.clips.size()) {
+                Arrangement.Clip c = a.clips.get(movingClip);
+                movedClip |= Math.hypot(e.getX() - downX, e.getY() - downY)
+                    > ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                ghostTime = Math.max(0, Math.min(Wave.MAX_SAMPLES - c.length, c.at + t - dragTime));
+                ghostPitch = c.pitched
+                    ? Math.max(-24,
+                        Math.min(24,
+                            c.semis
+                                + (int) Math.round(
+                                    12 * Math.log(Math.max(1, hz) / Math.max(1, dragHz)) / Math.log(2))))
+                    : Math.max(-24000, Math.min(24000, c.hz + Math.round(hz - dragHz)));
+                if (action == MotionEvent.ACTION_UP) {
+                    if (movedClip)
+                        app.compose.change(next -> {
+                            Arrangement.Clip d = next.current();
+                            d.at = ghostTime;
+                            if (d.pitched)
+                                d.semis = ghostPitch;
+                            else
+                                d.hz = ghostPitch;
+                        });
+                    if (resumeMix && !app.playing())
+                        app.compose.play();
+                    movingClip = -1;
+                    movedClip = false;
+                    performClick();
+                }
+            } else if (action == MotionEvent.ACTION_UP) {
+                if (Math.abs(e.getX() - downX) > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                    app.compose.range(Math.min(t, dragTime), Math.max(t, dragTime));
+                } else
+                    app.seekTransport(t);
+            }
+        }
+        invalidate();
+        return true;
+    }
+    private int edgeHandle, edgeAnchor;
+    private boolean edgeDrag;
+    private void drawEdges(TimeEdges e, float scale) {
+        float l=x(e.from), r=x(e.to), top=plot.top, b=plot.bottom;
+        canvas.save();
+        canvas.clipRect(plot);
+        ink(e.trim ? 0xaa131815 : 0x33131815);
+        canvas.drawRect(plot.left,top,l,b,pen);
+        canvas.drawRect(r,top,plot.right,b,pen);
+        ink(SiftActivity.MINT);
+        pen.setStrokeWidth(2*scale);
+        canvas.drawLine(l,top,l,b,pen);
+        canvas.drawLine(r,top,r,b,pen);
+        if (e.inLength() > 0) canvas.drawLine(l,b,x(e.from+e.inLength()),top,pen);
+        if (e.outLength() > 0) canvas.drawLine(x(e.to-e.outLength()),top,r,b,pen);
+        float handleY = top + 8*scale;
+        canvas.drawCircle(x(e.from+e.inLength()),handleY,4*scale,pen);
+        canvas.drawCircle(x(e.to-e.outLength()),handleY,4*scale,pen);
+        pen.setStrokeWidth(0);
+        canvas.restore();
+    }
+    private void drawPaste(ClipboardPlacement p, float scale) {
+        float left = x(p.at), right = x(p.at + p.length);
+        int hz = p.anchorHz + p.shiftHz;
+        float top = y(SpectralRegion.heightForHz(Math.min(ClipboardPlacement.NYQUIST, p.highHz + p.shiftHz)));
+        float bottom = y(SpectralRegion.heightForHz(Math.max(0, p.lowHz + p.shiftHz)));
+        float anchor = y(SpectralRegion.heightForHz(hz));
+        canvas.save();
+        canvas.clipRect(plot);
+        ink(0x338ee6ce);
+        canvas.drawRect(left, top, right, bottom, pen);
+        ink(SiftActivity.MINT);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeWidth(1.5f * scale);
+        canvas.drawRect(left, top, right, bottom, pen);
+        canvas.drawLine(left, anchor, right, anchor, pen);
+        // Keep the destination marker visible when appending at or beyond the right edge.
+        float marker = Math.max(plot.left + 3*scale, Math.min(plot.right - 3*scale, left));
+        canvas.drawCircle(marker, anchor, 4*scale, pen);
+        pen.setStrokeWidth(0);
+        pen.setStyle(Paint.Style.FILL);
+        canvas.restore();
+    }
+    private void drawTone(float s) {
+        SpectralTone.Control control = app.toneControl;
+        int value = app.tone.settings.get(control);
+        float left = plot.left + 6*s, top = plot.top + 5*s;
+        float w = Math.min(plot.width()-12*s, 200*s);
+        toneTrack.set(left, top, left+w, top+33*s);
+        ink(0xeb22281f);
+        canvas.drawRoundRect(toneTrack, 3*s, 3*s, pen);
+        String text = control.label + "  " + control.format(value) + (app.tone.bypass ? "  BYPASS" : "");
+        label(text, left+7*s, top+13*s, 10*s, SiftActivity.TEXT);
+        float a = left+7*s, b = left+w-7*s, y = top+24*s;
+        float x = a + (b-a) * (.5f + .5f * value / control.limit);
+        ink(SiftActivity.MUTED);
+        canvas.drawLine(a, y, b, y, pen);
+        canvas.drawLine((a+b)/2, y-3*s, (a+b)/2, y+3*s, pen);
+        ink(SiftActivity.ACCENT);
+        canvas.drawCircle(x, y, 4*s, pen);
     }
     private void drawPartials(Partials group, float scale) {
         int hop = group.size / 2;
@@ -471,7 +798,8 @@ final class FieldView extends View {
         return img;
     }
     private float toolRadiusPixels() {
-        return (app.tool == SiftActivity.Tool.WAND ? app.wandReach : app.brushRadius)
+        return (app.compose.brush == null && app.tool == SiftActivity.Tool.WAND ? app.wandReach
+                                                                                : app.brushRadius)
             * getResources().getDisplayMetrics().density;
     }
     private void paintOutline(int color, float scale) {
@@ -511,7 +839,7 @@ final class FieldView extends View {
     private void point(float px, float py) {
         int frame = sample(px);
         float band = (float) view.bandAt(unit((plot.bottom - py) / plot.height()));
-        if (app.tool == SiftActivity.Tool.BOX && points > 1)
+        if (!painting && app.tool == SiftActivity.Tool.BOX && points > 1)
             points = 1;
         if (points > 0 && frame == strokeTime[points - 1] && band == strokeBand[points - 1])
             return;
@@ -526,18 +854,13 @@ final class FieldView extends View {
         strokeTime[points] = frame;
         strokeBand[points++] = band;
     }
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
-        if (!app.task.isEmpty() || app.mic != null || view == null)
-            return false;
-        if (dragging && e.getActionMasked() != MotionEvent.ACTION_DOWN && strokeTool != app.tool) {
-            dragging = false;
-            invalidate();
-            return false;
-        }
+    private boolean pinch(MotionEvent e) {
         int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2 && dragging) {
+        if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2
+            && (dragging || app.compose.active())) {
             navigating = true;
+            movingClip = -1;
+            movedClip = painting = false;
             dragging = false;
             pinchStart = view;
             pinchDistance = distance(e);
@@ -559,6 +882,82 @@ final class FieldView extends View {
                 navigating = false;
             return true;
         }
+        return false;
+    }
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (!app.task.isEmpty() || app.mic != null || view == null)
+            return false;
+        if (app.compose.active())
+            return pinch(e) || composeTouch(e);
+        if (app.edges != null) {
+            TimeEdges edges = app.edges;
+            int action = e.getActionMasked(), at = sample(e.getX());
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (!plot.contains(e.getX(), e.getY())) return false;
+                app.stopAudio();
+                dragging = navigating = false;
+                edgeDrag = true;
+                edgeAnchor = at;
+                float reach = 16*getResources().getDisplayMetrics().density;
+                float dl = Math.abs(e.getX()-x(edges.from)), dr = Math.abs(e.getX()-x(edges.to));
+                edgeHandle = Math.min(dl,dr) > reach ? 0 : dl <= dr ? -1 : 1;
+                if (e.getY() < plot.top + 2*reach) {
+                    float fadeLeft = Math.abs(e.getX()-x(edges.from+edges.inLength()));
+                    float fadeRight = Math.abs(e.getX()-x(edges.to-edges.outLength()));
+                    if (Math.min(fadeLeft,fadeRight) <= reach) edgeHandle = fadeLeft <= fadeRight ? -2 : 2;
+                }
+            } else if (edgeDrag && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
+                if (edgeHandle == -2) app.edgeFadeFrames(true, at-edges.from);
+                else if (edgeHandle == 2) app.edgeFadeFrames(false, edges.to-at);
+                else if (edgeHandle < 0) app.edgeRange(Math.min(at,edges.to-1), edges.to);
+                else if (edgeHandle > 0) app.edgeRange(edges.from, Math.max(edges.from+1,at));
+                else if (at != edgeAnchor) app.edgeRange(Math.min(at,edgeAnchor), Math.max(at,edgeAnchor));
+            }
+            if (action == MotionEvent.ACTION_UP) performClick();
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) edgeDrag = false;
+            return true;
+        }
+        if (app.placement != null) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN && !plot.contains(e.getX(), e.getY())) return false;
+            dragging = navigating = false;
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                float band = (float)view.bandAt(unit((plot.bottom - e.getY()) / plot.height()));
+                app.pasteAt(sample(e.getX()), (int)Math.round(SpectralRegion.hzForHeight(band)));
+            }
+            if (action == MotionEvent.ACTION_UP) performClick();
+            return true;
+        }
+        if (app.tone != null) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (!plot.contains(e.getX(), e.getY())) return false;
+                dragging = navigating = false;
+                toneDrag = app.tone;
+                toneDownX = e.getX();
+                onToneTrack = toneTrack.contains(toneDownX, e.getY());
+                initialTone = toneDrag.settings.get(app.toneControl);
+            }
+            if (toneDrag != app.tone) return false;
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                int limit = app.toneControl.limit;
+                if (onToneTrack) {
+                    float inset = toneTrack.height() * 7 / 33;
+                    app.toneValue(Math.round(limit * (2*(e.getX()-toneTrack.left-inset)/(toneTrack.width()-2*inset) - 1)));
+                } else app.toneValue(initialTone + Math.round(2*limit*(e.getX()-toneDownX)/plot.width()));
+            }
+            if (action == MotionEvent.ACTION_UP) performClick();
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) toneDrag = null;
+            return true;
+        }
+        if (dragging && e.getActionMasked() != MotionEvent.ACTION_DOWN && strokeTool != app.tool) {
+            dragging = false;
+            invalidate();
+            return false;
+        }
+        if (pinch(e))
+            return true;
         int at = sample(e.getX());
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:

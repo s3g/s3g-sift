@@ -48,7 +48,7 @@ release() {
 trap 'release; rm -f "$mountlock"' EXIT
 url="http://127.0.0.1:$port/"
 if ! responding "$url"; then
-    echo "On the THOR open SIFT → Setup → Share over USB, then run Mount SIFT again."
+    echo "On the THOR open SIFT → Setup → Share USB, then run Mount SIFT again."
     exit 1
 fi
 if [[ -n "$existing" ]]; then
