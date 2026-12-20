@@ -87,11 +87,124 @@ final class RecorderDisplay extends View {
         }
         c.restore();
     }
+    private String scope() {
+        if (app.end <= app.start) return "Whole take";
+        return String.format(Locale.US, "%s · %.2f s", app.selection == null ? "Time" : "Spectral",
+            (app.end - app.start) / (double) Wave.RATE);
+    }
+    private String checked() {
+        return app.includedCount() + " of " + app.group.size() + " checked";
+    }
+    private void compact(Canvas c, float w, float h) {
+        float u = Math.min(h / 34f, w / 420f);
+        float size = 14 * u, pad = 10 * u, baseline = h / 2 + size * .35f;
+        String layer = Controls.LAYERS[app.selectedLayer];
+        String left = app.take == null ? "No take" : layer;
+        String right = "";
+        boolean mic = app.mic != null, rec = mic && app.mic.recording();
+        TaskGroup group = app.activeGroup();
+        if (app.reviewing) {
+            left = checked();
+            right = app.eventGroup() ? "Event review" : "Match review";
+        } else if (app.workPanel != SiftActivity.WorkPanel.NONE) {
+            left = app.workPanel == SiftActivity.WorkPanel.BRUSH ? "Gain brush" :
+                app.workPanel == SiftActivity.WorkPanel.EDGES ? "Trim / Fade" : app.workPanel.name();
+            right = scope();
+            if (app.compose.brush != null)
+                right = app.compose.brush.strokes.size() + " strokes · " + app.compose.brush.listen.name();
+        } else if (group != null) {
+            switch (group.page) {
+                case SELECT:
+                    left = app.tool.name() + " · " + scope();
+                    if (app.tool == SiftActivity.Tool.PARTIAL && app.trackedSelection())
+                        right = app.partials.tracks.size() + " partials";
+                    else if (app.selection != null)
+                        right = String.format(Locale.US, "%.0f–%.0f Hz",
+                            SpectralRegion.hzForHeight(app.selection.low) * app.captureRate / Wave.RATE,
+                            SpectralRegion.hzForHeight(app.selection.high) * app.captureRate / Wave.RATE);
+                    else if (app.tool == SiftActivity.Tool.BRUSH || app.tool == SiftActivity.Tool.WAND)
+                        right = app.blend().name();
+                    break;
+                case EDIT:
+                    left = layer + " · " + scope();
+                    right = app.history == null ? "" : (app.history.dirty() ? "Draft" : "Saved") + " · rev " +
+                        (app.history.cursor + 1);
+                    break;
+                case SIFT:
+                    if (group == TaskGroup.REPEATS) {
+                        left = app.group.isEmpty() ? (app.end > app.start ? "Example · " + scope() : "Select an example")
+                            : checked();
+                        right = app.eventGroup() ? "Events" : app.take == null ? "" : app.library.name(app.take);
+                    } else if (group == TaskGroup.LEARN) {
+                        left = "Listening · " + layer;
+                        right = app.end > app.start ? scope() : "Select an example";
+                        if (app.result != null && (app.selectedLayer == 1 || app.selectedLayer == 2)) {
+                            Learned model = app.result.models[app.selectedLayer - 1];
+                            if (model != null) right = model.examples + " examples";
+                        }
+                    } else {
+                        left = "Events / bed · " + layer;
+                        right = app.eventSettingsReady() ? app.eventBed.items.size() + " events" : "Choose Events or Bed";
+                    }
+                    break;
+                case ARRANGE:
+                    Arrangement scene = app.compose.scene;
+                    Arrangement.Clip clip = scene == null ? null : scene.current();
+                    left = clip == null ? "No clip selected" : "Clip " + (scene.selected + 1) + " of " + scene.clips.size();
+                    right = clip == null ? "" : String.format(Locale.US, "%.2f s · %+d %s · %+d dB",
+                        clip.at / (double) Wave.RATE, clip.pitched ? clip.semis : clip.hz,
+                        clip.pitched ? "st" : "Hz", clip.gain);
+                    break;
+                case EXPORT:
+                    left = group == TaskGroup.BATCH ? checked() + " · " + (app.eventGroup() ? "Events" : layer)
+                        : group == TaskGroup.MIX ? "Arrangement mix" : layer + " · " + scope();
+                    right = app.wavRate() / 1000 + " kHz · WAV";
+                    break;
+                case SETUP:
+                    if (group == TaskGroup.SPECTRUM) {
+                        left = "FFT " + app.fftSize() + " · " + app.displayOverlap.label;
+                        right = String.format(Locale.US, "%.1f Hz/bin · %.1f ms/step",
+                            app.captureRate / (double) app.fftSize(), app.displayOverlap.step(app.fftSize()) * 1000.0 / Wave.RATE);
+                    } else if (group == TaskGroup.FILES) {
+                        left = app.folderLinked() ? "Library linked" : "Choose a library";
+                        right = (app.sharingUsb() ? "USB on" : "USB off") + " · " + (app.sharingWifi() ? "WiFi on" : "WiFi off");
+                    } else {
+                        left = app.rawMic ? "Built-in mic · raw" : "Built-in mic";
+                        right = app.levelReadout();
+                    }
+                    break;
+                default: break;
+            }
+        }
+        if (app.take == null && app.page != Controls.Page.SETUP) {
+            left = "No take";
+            right = "Record or open a WAV";
+        }
+        if (!app.task.isEmpty() || app.busy())
+            left = app.task.isEmpty() ? "Analyzing " + app.progress() + "%" : app.task;
+        if (mic) {
+            float peak = app.meterPeak();
+            right = (rec ? "● REC" : "● ARMED") + " · IN " + Wave.dbfs(peak) + " dB";
+        }
+        paint.setColor(GLASS);
+        c.drawRect(0, 0, w, h, paint);
+        paint.setTextSize(size * .88f);
+        paint.setTypeface(app.mono);
+        float rightWidth = Math.min(w * .47f, paint.measureText(right));
+        label(c, left, pad, baseline, size, INK, w - 3 * pad - rightWidth, true);
+        label(c, right, w - pad - rightWidth, baseline, size * .88f, mic ? 0xff653423 : SECONDARY, rightWidth + 1, false);
+        String description = left + ", " + right;
+        if (!description.equals(getContentDescription())) setContentDescription(description);
+    }
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0)
             return;
+        if (app.page != Controls.Page.TAKES) {
+            compact(c, w, h);
+            return;
+        }
         float u = Math.min(w / 500f, h / 143f), margin = 12 * u, right = w - margin;
         paint.setColor(0xff555f43);
         c.drawRect(0, 0, w, h, paint);
@@ -118,118 +231,11 @@ final class RecorderDisplay extends View {
         paint.setColor(GHOST);
         c.drawRect(margin, divider, right, divider + u, paint);
         int at = mic ? (rec ? app.mic.frames : 0) : position;
-        String role, value, detail;
-        if (app.compose.brush != null) {
-            GainBrush b = app.compose.brush;
-            role = "DETAIL EDIT";
-            value = b.listen.name();
-            detail =
-                String.format(Locale.US, "%d strokes · %.1f ms step", b.strokes.size(), b.fft / 8 / 48.0);
-        } else if (app.page == Controls.Page.SELECT && app.tool == SiftActivity.Tool.PARTIAL) {
-            role = "TONAL PARTIALS";
-            int n = app.trackedSelection() ? app.partials.tracks.size() : 0;
-            value = n == 0 ? "TAP A RIDGE" : n + (n == 1 ? " PARTIAL" : " PARTIALS");
-            detail = n == 0 ? (app.addPartials ? "Tap to add or remove" : "Tap to replace selection")
-                            : String.format(Locale.US, "%d–%d Hz · %.2f s", app.partials.lowHz,
-                                app.partials.highHz, (app.end - app.start) / (double) Wave.RATE);
-        } else if (app.toolSettings) {
-            role = "TOOL PARAMETERS";
-            value = app.tool.name();
-            detail = app.lowHz + "–" + app.highHz + " Hz";
-        } else if (app.reviewing && !app.group.isEmpty()) {
-            role = "GROUP REVIEW";
-            value = app.group.size() + " ITEMS";
-            detail = "Check items for export";
-        } else
-            switch (app.page) {
-                case ARRANGE:
-                    Arrangement a = app.compose.scene;
-                    Arrangement.Clip clip = a == null ? null : a.current();
-                    role = "ARRANGEMENT";
-                    value = clip == null ? "NO CLIPS" : "CLIP " + (a.selected + 1) + "/" + a.clips.size();
-                    detail = clip == null
-                        ? "Select a sound, then Lift"
-                        : String.format(Locale.US, "%.3f s · %+d %s · %+d dB", clip.at / (double) Wave.RATE,
-                            clip.pitched ? clip.semis : clip.hz, clip.pitched ? "st" : "Hz", clip.gain);
-                    break;
-                case TAKES:
-                    role = "LIBRARY";
-                    value = app.savedTakes.length + (app.savedTakes.length == 1 ? " TAKE" : " TAKES");
-                    detail = app.take == null ? "No recording yet"
-                                              : app.take.getName().contains(" import ")
-                            ? "Imported WAV"
-                            : app.take.getName().endsWith(" canvas") ? "Extracted canvas" : "Saved recording";
-                    if (app.takeBits > 0 && app.take != null) detail += " · " + app.takeBits + "-bit";
-                    break;
-                case SELECT:
-                    role = "SELECTION TOOL";
-                    value = app.tool.name();
-                    detail = app.end > app.start
-                        ? SiftActivity.time(app.start) + " – " + SiftActivity.time(app.end)
-                        : "Whole take";
-                    if (app.selection != null)
-                        detail = String.format(Locale.US, "%.2f–%.2f s  %.0f–%.0f Hz",
-                            app.start / (double) Wave.RATE, app.end / (double) Wave.RATE,
-                            SpectralRegion.hzForHeight(app.selection.low),
-                            SpectralRegion.hzForHeight(app.selection.high));
-                    else if (app.tool == SiftActivity.Tool.BRUSH || app.tool == SiftActivity.Tool.WAND)
-                        detail = app.blend().name() + " · "
-                            + (app.tool == SiftActivity.Tool.WAND && app.wandAuto
-                                    ? "auto · " + app.wandSpread + " dB"
-                                    : (app.tool == SiftActivity.Tool.WAND || app.brushGate)
-                                        ? app.floorDb + " dB"
-                                        : "gate off");
-                    break;
-                case EDIT:
-                    role = app.history == null ? "EDIT"
-                                               : (app.history.dirty() ? "DRAFT" : "SAVED") + " · "
-                            + (app.history.cursor + 1) + "/" + app.history.revisions.size();
-                    value = app.selectedLayer == 0 && app.history != null
-                        ? app.revisionLabel.toUpperCase(Locale.US)
-                        : Controls.LAYERS[app.selectedLayer].toUpperCase(Locale.US);
-                    detail = app.clipboard == null
-                        ? "Clipboard empty"
-                        : TakeEditor.spectralClip(app.clipboard) ? "Spectral clip ready" : "Time clip ready";
-                    break;
-                case SIFT:
-                    if (app.separating || app.eventGroup()) {
-                        role = "EVENTS / BED";
-                        value = Controls.LAYERS[app.selectedLayer].toUpperCase(Locale.US);
-                        detail = app.eventSettingsReady() ? app.eventBed.items.size() + " events · amber"
-                                                          : "Tap Events or Bed to separate";
-                        break;
-                    }
-                    role = "MATCH GROUP";
-                    value = app.group.isEmpty() ? "NO GROUP" : app.group.size() + " ITEMS";
-                    detail = app.group.isEmpty()
-                        ? (app.end > app.start ? "Example selected" : "Select an example")
-                        : Math.max(0, app.group.size() - 1) + " matches + example";
-                    if (app.result != null && (app.selectedLayer == 1 || app.selectedLayer == 2)) {
-                        Learned model = app.result.models[app.selectedLayer - 1];
-                        if (model != null)
-                            detail = Controls.LAYERS[app.selectedLayer]
-                                + (model.reviewed ? " · " + model.examples + " reviewed occurrences"
-                                                  : " · evolving spectrum");
-                    }
-                    break;
-                case EXPORT:
-                    role = "WAV EXPORT";
-                    int count = 0;
-                    for (Occurrences.Item hit : app.group)
-                        if (hit.included)
-                            count++;
-                    value = count > 0 ? count + (count == 1 ? " ITEM" : " ITEMS")
-                                      : Controls.LAYERS[app.selectedLayer].toUpperCase(Locale.US);
-                    detail = count > 0 ? "Projects · Documents/s3g SIFT"
-                                       : app.end > app.start ? "Selection ready" : "Whole take";
-                    break;
-                default:
-                    role = "SPECTROGRAM";
-                    value = "FFT " + app.fftSize();
-                    detail = String.format(Locale.US, "%.1f Hz/bin · %.1f ms/step",
-                        Wave.RATE / (double) app.fftSize(),
-                        app.displayOverlap.step(app.fftSize()) * 1000.0 / Wave.RATE);
-            }
+        String role = "LIBRARY";
+        String value = app.savedTakes.length + (app.savedTakes.length == 1 ? " TAKE" : " TAKES");
+        String detail = app.take == null ? "No recording yet" : app.take.getName().contains(" import ")
+            ? "Imported WAV" : app.take.getName().endsWith(" canvas") ? "Extracted canvas" : "Saved recording";
+        if (app.take != null && app.takeBits > 0) detail += " · " + app.takeBits + "-bit";
         float mid = w * .52f;
         label(c, mic ? "CAPTURE TIME" : "PLAYHEAD", margin, h * .325f, 10 * u, SECONDARY, mid - margin, true);
         label(c, role, mid, h * .325f, 10 * u, SECONDARY, right - mid, true);
@@ -259,8 +265,6 @@ final class RecorderDisplay extends View {
             ? app.task
             : app.busy() ? "Analyzing " + app.progress() + "%"
                          : mic ? (app.mic.ready ? app.mic.input : "Opening microphone") : app.status;
-        if (app.page == Controls.Page.SETUP && !app.busy() && app.task.isEmpty())
-            status = app.levelReadout();
         label(c, status, mid, h * .925f, 10 * u, SECONDARY, right - mid, false);
         String summary =
             state + ", " + SiftActivity.time(at) + ", " + role + ", " + value + ", " + detail + ", " + status;

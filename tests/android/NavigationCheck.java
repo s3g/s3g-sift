@@ -16,12 +16,14 @@ public final class NavigationCheck extends Instrumentation {
     private SiftActivity app;
     private Controls panel;
     private Presentation lower;
+    private Rect backBounds;
     private static void check(boolean condition, String what) {
         if (!condition)
             throw new AssertionError(what);
     }
-    private boolean gpuOnly, lensOnly, wifiOnly, toneOnly, placementOnly, depthOnly, compositionOnly, stereoOnly;
+    private boolean navigationOnly, gpuOnly, lensOnly, wifiOnly, toneOnly, placementOnly, depthOnly, compositionOnly, stereoOnly;
     public void onCreate(Bundle args) {
+        navigationOnly = args != null && "true".equals(args.getString("navigation"));
         stereoOnly = args != null && "true".equals(args.getString("stereoField"));
         compositionOnly = args != null && "true".equals(args.getString("composition"));
         depthOnly = args != null && "true".equals(args.getString("depth"));
@@ -97,8 +99,17 @@ public final class NavigationCheck extends Instrumentation {
             e.recycle();
         }
     }
+    private void checkBackPosition() {
+        Rect current = rect(key("Back")), play = rect(key("Play")), scrub = rect(key("Playback position"));
+        check(current.left == play.left && current.bottom < play.top && current.right < scrub.left
+                && Math.abs(current.centerY() - scrub.centerY()) < current.height() / 8,
+            "Back sits above Play to the left of the scrub bar");
+        if (backBounds == null) backBounds = current;
+        else check(current.equals(backBounds), "Back moved from " + backBounds + " to " + current);
+    }
     private void press(String name) {
         main(() -> {
+            if (find(panel, "Back") != null) checkBackPosition();
             View b = key(name);
             check(b.isEnabled(), name + " disabled");
             Rect r = rect(b);
@@ -150,10 +161,9 @@ public final class NavigationCheck extends Instrumentation {
         }
     }
     private void checkAbout(Rect footer) throws Exception {
-        Rect opener = rect(key("About"));
+        press("Files");
         press("About");
-        check(rect(key("Back")).equals(opener) && footer.equals(rect(key("Play"))),
-            "About Back and transport positions");
+        check(key("Back").isShown() && footer.equals(rect(key("Play"))), "About and stationary transport");
         main(() -> {
             assertFits(panel);
             for (String line : new String[] {app.versionLabel(), "AudioRecord", "short-time Fourier",
@@ -192,6 +202,11 @@ public final class NavigationCheck extends Instrumentation {
         int[] offset = new int[2];
         panel.getLocationInWindow(offset);
         r.offset(offset[0], offset[1]);
+        int face = image.getPixel(r.left + r.width() / 8, r.centerY());
+        check(Color.green(face) > Color.red(face) && Color.blue(face) > Color.red(face),
+            "Back has a distinct cool face");
+        int text = ((TextView) key("Back")).getCurrentTextColor();
+        check((Color.luminance(text) + .05) / (Color.luminance(face) + .05) >= 4.5, "Back text contrast");
         r.inset(r.width() / 4, r.height() / 4);
         int bright = 0;
         for (int y = r.top; y < r.bottom; y++)
@@ -199,6 +214,21 @@ public final class NavigationCheck extends Instrumentation {
                 if (Color.luminance(image.getPixel(x, y)) > .58)
                     bright++;
         check(bright > 20, "Back label must render light text on its dark face");
+    }
+    private void longPressTab(String name) {
+        long down = SystemClock.uptimeMillis();
+        Rect button = rect(key(name));
+        for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            main(() -> {
+                MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    button.centerX(), button.centerY(), 0);
+                e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                panel.dispatchTouchEvent(e);
+                e.recycle();
+            });
+            if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 140);
+        }
+        check(app.parameterDialog != null, "Holding " + name + " opens its tasks");
     }
     private void arrows(int k) {
         main(() -> {
@@ -278,9 +308,13 @@ public final class NavigationCheck extends Instrumentation {
     }
     private void checkEventBed(File take) throws Exception {
         press("SIFT");
-        press("Separate");
+        press("Events / bed");
         main(() -> assertFits(panel));
-        main(() -> key("Sensitivity").requestFocusFromTouch());
+        main(() -> {
+            app.eventSensitivity = EventBed.DEFAULT_SENSITIVITY;
+            app.refresh();
+            key("Sensitivity").requestFocusFromTouch();
+        });
         arrows(KeyEvent.KEYCODE_DPAD_RIGHT);
         check(app.eventSensitivity == 51, "Sensitivity slider via controller");
         press("Events");
@@ -544,7 +578,7 @@ public final class NavigationCheck extends Instrumentation {
                 if (Color.green(zoom.getPixel(x,y)) > 100) bright++;
         check(bright > 25, "Anti-phase stereo chirp visible");
         main(() -> app.navigate(Controls.Page.SIFT));
-        press("Find all");
+        press("Find repeats"); press("Find all");
         ready();
         check(app.group.size() == 3, "Three lasso group items at 64%");
         Bitmap matches = waitDetail();
@@ -571,7 +605,7 @@ public final class NavigationCheck extends Instrumentation {
     private void verifyMixExport() throws Exception {
         connectQaFolder();
         ready();
-        press("ARRANGE");
+        press("EXPORT"); press("Mix");
         press("Export mix");
         String folder = "Mix-" + UUID.randomUUID();
         main(() -> {
@@ -644,10 +678,10 @@ public final class NavigationCheck extends Instrumentation {
         open(dir);
         main(() -> app.select(EditorTest.shape()));
         press("ARRANGE");
-        press("Lift");
+        press("Clips"); press("Lift");
         ready();
         press("Copy clip");
-        press("Start");
+        press("Placement"); press("Start");
         setNumber("Clip start (ms)", 1600);
         popupPress("Apply");
         press("Pitch");
@@ -659,14 +693,14 @@ public final class NavigationCheck extends Instrumentation {
             check(app.compose.scene.current().semis == 7 && app.compose.scene.current().at == 76800,
                 "clip parameters");
         });
-        press("Solo");
+        press("Groups"); press("Solo");
         press("Loop");
         press("Play");
         ready();
         SystemClock.sleep(950);
         main(() -> check(app.playing(), "solo running past loop end"));
         press("Stop");
-        press("Solo");
+        press("Groups"); press("Solo");
         press("Loop");
         press("Undo");
         main(() -> check(app.compose.scene.current().semis == 0, "arrangement undo"));
@@ -676,7 +710,7 @@ public final class NavigationCheck extends Instrumentation {
         check(app.compose.scene.clips.size() == 2 && app.compose.scene.current().semis == 7, "reopen");
         main(() -> app.select(EditorTest.shape()));
         press("SIFT");
-        press("Find all");
+        press("Find repeats"); press("Find all");
         ready();
         press("Review");
         int wanted = 0;
@@ -687,11 +721,11 @@ public final class NavigationCheck extends Instrumentation {
         ready();
         check(app.compose.scene.clips.size() == 2 + wanted && app.compose.scene.current().group != 0,
             "review to arrangement");
-        press("Group");
+        press("Groups"); press("Group");
         chooseRow(0);
         setNumber("Spacing (%)", 50);
         popupPress("Apply");
-        press("Feather");
+        press("Placement"); press("Feather");
         chooseRow(0);
         setNumber("Clip time feather (ms)", 13);
         popupPress("Apply");
@@ -701,7 +735,7 @@ public final class NavigationCheck extends Instrumentation {
         verifyMixExport();
         main(() -> app.select(0, Wave.RATE * 2));
         press("EDIT");
-        press("Gain brush");
+        press("Shape"); press("Gain brush");
         press("FFT " + app.compose.brush.fft);
         chooseRow(0);
         fieldTap(.86, 1450);
@@ -729,8 +763,8 @@ public final class NavigationCheck extends Instrumentation {
                 && app.compose.scene.clips.size() == 2 + wanted,
             "gain undo and saved arrangement");
         press("SELECT");
-        press("Wand");
-        press("Params");
+        press("Mark"); press("Wand");
+        press("Refine"); press("Params");
         press(app.selectionFFT == 0 ? "Take grid" : "Grid " + app.selectionFFT);
         chooseRow(1);
         press("Back");
@@ -760,7 +794,7 @@ public final class NavigationCheck extends Instrumentation {
         open(dir);
         press("EDIT");
         main(() -> { assertFits(panel); app.select(0, 0); });
-        press("Stereo");
+        press("Process"); press("Stereo");
         main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.CUSTOM.ordinal()));
         setNumber("Width (%)", 85);
         setNumber("Low crossover (Hz)", 500);
@@ -788,7 +822,7 @@ public final class NavigationCheck extends Instrumentation {
         main(() -> check(!app.playing(), "Stop preview"));
         popupPress("Cancel");
         main(() -> check(app.channels == 1 && app.working.equals(dir), "Cancel preserves mono audio"));
-        press("Stereo");
+        press("Process"); press("Stereo");
         main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.TILT.ordinal()));
         setNumber("Width (%)", 75);
         popupPress("Apply");
@@ -813,6 +847,88 @@ public final class NavigationCheck extends Instrumentation {
         check(rendered.equals(app.source()) && app.channels == 2, "Reopen stereo revision");
         return "PASS stereo controls, crossover validation, Original and stereo AudioTrack preview, Stop, Cancel, 24-bit Apply, exact fold-down, Undo, Redo and reopen.";
     }
+    private String navigationChecks() throws Exception {
+        File take = new File(new File(app.getFilesDir(), "takes"), "navigation-" + UUID.randomUUID());
+        check(take.mkdirs(), "Create navigation fixture");
+        File wav = new File(take, "take.wav");
+        EditorTest.fixture(wav);
+        File layers = new File(take, "layers-" + UUID.randomUUID());
+        check(layers.mkdir(), "Create analysis");
+        Analysis.run(wav, layers, Takes.AUTO, pct -> {});
+        Takes.publish(take, layers);
+        open(take);
+        SpectralRegion seed = EditorTest.shape();
+        main(() -> app.select(seed));
+        press("TAKES");
+        RecorderDisplay lcd = (RecorderDisplay) field(panel, "lcd");
+        int large = lcd.getHeight();
+        Rect transport = rect(key("Play"));
+        screenshot("navigation-takes", lower.getWindow());
+        for (Controls.Page page : Controls.Page.values()) {
+            if (page == Controls.Page.TAKES) continue;
+            press(page.name());
+            for (TaskGroup group : TaskGroup.values()) {
+                if (group.page != page) continue;
+                press(group.label);
+                main(() -> {
+                    check(app.activeGroup() == group && key(group.label).isSelected(), "Group " + group);
+                    check(find(panel, "Back") == null, "Back is hidden on task groups");
+                    check(transport.equals(rect(key("Play"))) && lcd.getHeight() * 2 < large, "Compact LCD and fixed transport");
+                    check(app.selection == seed, "Group navigation preserves the spectral example");
+                    assertFits(panel);
+                });
+            }
+        }
+        press("SELECT"); press("Mark"); press("Brush"); press("Refine");
+        press("Subtract");
+        check(app.blend() == SpectralPaint.Blend.SUBTRACT && app.selection == seed, "Direct brush blend");
+        press("Add");
+        press("EDIT"); press("Process"); press("Transpose");
+        main(() -> check(((Spinner) control("Processor")).getSelectedItemPosition() ==
+            Transforms.Effect.TRANSPOSE.ordinal(), "Process opens selected parameters"));
+        popupPress("Cancel");
+        // Hold an inactive tab and cancel without leaving the current task.
+        longPressTab("SIFT");
+        popupPress("Cancel");
+        check(app.activeGroup() == TaskGroup.PROCESS && app.selection == seed, "Cancel preserves page and example");
+        longPressTab("EDIT");
+        chooseRow(1);
+        check(app.activeGroup() == TaskGroup.SHAPE && app.selection == seed, "Jump directly to Shape");
+        press("Gain brush");
+        screenshot("navigation-back", lower.getWindow());
+        press("Back");
+        check(app.activeGroup() == TaskGroup.SHAPE && key("Tone").isShown(), "Returns to Shape");
+        press("SIFT"); press("Find repeats"); press("Find all"); ready();
+        check(app.group.size() >= 2, "Matches found");
+        press("Review");
+        Occurrences.Item first = app.group.get(0);
+        press("✓ " + (first.seed ? "Example " : "Match ") + SiftActivity.time(first.start));
+        int count = app.includedCount();
+        press("Export checked");
+        check(app.activeGroup() == TaskGroup.BATCH && !first.included, "Checked selection reaches Batch");
+        press("Review group"); press("Back");
+        check(!first.included && app.includedCount() == count, "Review retains checked items");
+        press("Export group");
+        String folder = "Navigation-" + UUID.randomUUID();
+        main(() -> {
+            ((EditText) control("Project folder")).setText(folder);
+            ((EditText) control("Item group prefix")).setText("Chirp");
+        });
+        popupPress("Export"); ready();
+        int files = 0;
+        for (SiftFolder.Entry entry : qaFolder.wavs()) {
+            if (!entry.path.startsWith("Projects/" + folder + "/")) continue;
+            check(entry.path.endsWith(String.format(Locale.US,"/Chirp-%03d.wav",++files)), "Batch filename");
+        }
+        check(files == count, "Only checked WAVs exported");
+        press("SIFT");
+        check(app.activeGroup() == TaskGroup.REPEATS && !first.included, "Find repeats state retained");
+        screenshot("navigation-matches", lower.getWindow());
+        main(() -> key("Learn A / B").requestFocusFromTouch());
+        arrows(KeyEvent.KEYCODE_BUTTON_A);
+        check(app.activeGroup() == TaskGroup.LEARN && key("Learn A").isShown(), "D-pad group activation");
+        return "PASS all 18 task groups, compact LCD geometry, fixed transport, preserved selection and review, process preset, controller activation and checked WAVs on disk.";
+    }
     private String placementChecks() throws Exception {
         File dir = new File(new File(app.getFilesDir(), "takes"), "placement-qa-" + UUID.randomUUID());
         check(dir.mkdirs(), "Create isolated edit fixture");
@@ -825,7 +941,7 @@ public final class NavigationCheck extends Instrumentation {
         Takes.publish(dir,layers);
         open(dir);
         main(() -> { app.navigate(Controls.Page.EDIT); app.select(EditorTest.shape()); });
-        press("Cut"); ready();
+        press("Cut & place"); press("Cut"); ready();
         float[] cut = EditorTest.read(app.source());
         main(() -> app.select(0,0));
         press("Paste");
@@ -853,10 +969,27 @@ public final class NavigationCheck extends Instrumentation {
         check(Arrays.equals(cut,EditorTest.read(app.source())),"Undo placement");
         press("Undo"); ready();
         main(() -> app.select(Wave.RATE, 3*Wave.RATE));
-        press("Trim/Fade");
+        press("Shape"); press("Trim/Fade");
         main(() -> { assertFits(panel); check(app.edges.from==Wave.RATE && app.edges.to==3*Wave.RATE,"Trim selection"); });
-        press("Fade in 0 ms"); setNumber("Fade in (ms)",100); popupPress("Apply");
-        press("Fade out 0 ms"); setNumber("Fade out (ms)",200); popupPress("Apply");
+        press("Fades… 0 / 0 ms");
+        setNumber("Fade in (ms)", 100);
+        setNumber("Fade out (ms)", 201);
+        popupPress("Cancel");
+        check(app.edges.fadeIn == 0 && app.edges.fadeOut == 0, "Cancel discards both edits");
+        main(() -> app.edgeFadeFrames(true, 4799));
+        press("Fades… 100 / 0 ms");
+        setNumber("Fade out (ms)", 3000);
+        popupPress("Set fades");
+        check(app.parameterDialog != null && app.edges.fadeOut == 0, "Out-of-range fade stays in the form");
+        setNumber("Fade out (ms)", 200);
+        popupPress("Set fades");
+        check(app.edges.fadeIn == 4799 && app.edges.fadeOut == 9600, "Untouched handle stays sample-accurate");
+        press("Fades… 100 / 200 ms");
+        setNumber("Fade in (ms)", 101);
+        setNumber("Fade out (ms)", 199);
+        screenshot("navigation-fades", app.parameterDialog.getWindow());
+        popupPress("Set fades");
+        check(app.edges.fadeIn == 4848 && app.edges.fadeOut == 9552, "Both fades set together");
         press("Play");
         main(() -> check(app.playing(),"Audition fades"));
         press("Stop");
@@ -882,7 +1015,7 @@ public final class NavigationCheck extends Instrumentation {
             Analysis.run(wav, layers, Takes.AUTO, p -> {});
             Takes.publish(dir, layers);
             open(dir);
-            press("SETUP");
+            press("SETUP"); press("Files");
             main(() -> {
                 Rect usb = rect(key("Share USB")), wifi = rect(key("Share WiFi"));
                 check(usb.top == wifi.top && usb.right <= wifi.left, "Adjacent abbreviated sharing controls");
@@ -890,7 +1023,7 @@ public final class NavigationCheck extends Instrumentation {
             press("EDIT");
             int first = app.frames / 5, last = app.frames * 4 / 5;
             main(() -> app.select(first, last));
-            press("Tone");
+            press("Shape"); press("Tone");
             main(() -> {
                 assertFits(panel);
                 check(!key("Apply tone").isEnabled(), "Neutral tone disables Apply");
@@ -957,7 +1090,7 @@ public final class NavigationCheck extends Instrumentation {
         open(dir);
         main(() -> { app.navigate(Controls.Page.SELECT); app.select(EditorTest.shape()); });
         Bitmap level = waitDetail();
-        press("Stereo lens");
+        press("View"); press("Stereo lens");
         press("Balance");
         Bitmap balance = waitDetail();
         press("Coherence");
@@ -970,7 +1103,7 @@ public final class NavigationCheck extends Instrumentation {
         check(app.selection != null && app.selection.cells != null,"Focused lasso produces FFT cells");
         main(() -> app.select(EditorTest.shape()));
         press("SIFT");
-        press("Find all");
+        press("Find repeats"); press("Find all");
         ready();
         check(app.group.size() >= 2,"Repeated chirps found");
         press("Spectral peel");
@@ -999,15 +1132,15 @@ public final class NavigationCheck extends Instrumentation {
         press("Undo"); ready();
         check(Arrays.equals(java.nio.file.Files.readAllBytes(wav.toPath()),
             java.nio.file.Files.readAllBytes(app.source().toPath())),"Undo restores source");
-        press("SELECT"); press("Partial"); press("Tracks"); press("Family"); press("Back");
+        press("SELECT"); press("Mark"); press("Partial"); press("Refine"); press("Tracks"); press("Family"); press("Back");
         fieldTap(2,371);
         check(app.trackedSelection() && app.partials.tracks.size() >= 2,"Harmonic family from touch");
-        press("Tracks");
+        press("Refine"); press("Tracks");
         check(key("±35 cents").isEnabled(),"Family tolerance available");
         return "PASS Vulkan balance/coherence, focused lasso, live peel gain, lens and similarity during playback, committed WAV, undo and harmonic-family touch selection.";
     }
     private String wifiChecks() throws Exception {
-        press("SETUP");
+        press("SETUP"); press("Files");
         press("Share WiFi");
         for(int i=0; i<100 && app.parameterDialog == null; i++) SystemClock.sleep(50);
         check(app.wifiShare != null && app.parameterDialog != null,"Wi-Fi session: " + app.status);
@@ -1047,10 +1180,10 @@ public final class NavigationCheck extends Instrumentation {
         }
         open(parent);
         press("SELECT");
-        press("Partial");
+        press("Mark"); press("Partial");
         fieldTap(.8, 750);
         check(app.trackedSelection() && app.partials.tracks.size() == 1, "Tap a stereo partial");
-        press("Tracks");
+        press("Refine"); press("Tracks");
         press("Add / remove");
         fieldTap(.8, 1800);
         check(app.trackedSelection() && app.partials.tracks.size() == 2, "Add a second partial");
@@ -1075,8 +1208,8 @@ public final class NavigationCheck extends Instrumentation {
         press("Undo");
         ready();
         press("SELECT");
-        press("Partial");
-        press("Tracks");
+        press("Mark"); press("Partial");
+        press("Refine"); press("Tracks");
         press("Recall tracks");
         ready();
         press("Keep residue");
@@ -1091,8 +1224,8 @@ public final class NavigationCheck extends Instrumentation {
         press("Undo");
         ready();
         press("SELECT");
-        press("Partial");
-        press("Tracks");
+        press("Mark"); press("Partial");
+        press("Refine"); press("Tracks");
         press("Recall tracks");
         ready();
         press("Bed -12 dB");
@@ -1103,7 +1236,7 @@ public final class NavigationCheck extends Instrumentation {
         check(app.bedDb == -17 && app.take.equals(parent) && Wave.samples(app.source()) == length
                 && Takes.list(root).length == takeCount,
             "Foreground edits a single take");
-        press("New canvas");
+        press("Cut & place"); press("New canvas");
         ready();
         check(!parent.equals(app.take), "Independent copy remains explicit");
     }
@@ -1174,7 +1307,7 @@ public final class NavigationCheck extends Instrumentation {
         open(take);
         main(() -> app.select(shape));
         press("EDIT");
-        press("Copy");
+        press("Cut & place"); press("Copy");
         ready();
         File copied = app.clipboard;
         check(copied != null, "Selected IR copied");
@@ -1184,11 +1317,11 @@ public final class NavigationCheck extends Instrumentation {
         File dry = app.source();
         for (Transforms.Effect effect : Transforms.Effect.values()) {
             main(() -> app.select(shape));
-            press("SIFT");
+            press("SIFT"); press("Learn A / B");
             if (effect == Transforms.Effect.RESYNTH)
                 press("A");
             File source = app.audioFile();
-            press("Process");
+            press("Process layer");
             chooseEffect(effect);
             int value = values[effect.ordinal()], tail = effect == Transforms.Effect.ACCUMULATE ? 1500 : 0;
             setNumber(fields[effect.ordinal()], value);
@@ -1276,7 +1409,7 @@ public final class NavigationCheck extends Instrumentation {
         ready();
         check(!app.history.dirty() && app.history.revisions.size() == 1 && !key("Redo").isEnabled(),
             "Clean save");
-        press("Process");
+        press("Process"); press("Accumulate");
         chooseEffect(Transforms.Effect.EXPAND);
         setNumber("Time factor (×)", 8);
         main(() -> {
@@ -1369,7 +1502,10 @@ public final class NavigationCheck extends Instrumentation {
             lower = (Presentation) field(app, "lower");
             panel = (Controls) field(app, "panel");
             check(lower != null && panel.getDisplay().getDisplayId() != 0, "Second display");
-            if (wifiOnly) {
+            if (navigationOnly) {
+                report.putString("stream", navigationChecks());
+                code = Activity.RESULT_OK;
+            } else if (wifiOnly) {
                 report.putString("stream",wifiChecks());
                 code = Activity.RESULT_OK;
             } else {
@@ -1410,8 +1546,9 @@ public final class NavigationCheck extends Instrumentation {
             press("‹ Prev");
             press("SELECT");
             press("SETUP");
+            press("Spectrum");
             check(key("Overlap 87.5%").isSelected(), "Dense default");
-            press("FFT 8192");
+            press("Spectrum"); press("FFT 8192");
             ready();
             SpectralRegion chirp = EditorTest.shape();
             main(() -> {
@@ -1459,8 +1596,8 @@ public final class NavigationCheck extends Instrumentation {
             arrows(KeyEvent.KEYCODE_BUTTON_A);
             check(app.page == Controls.Page.SIFT, "Controller activation");
             press("SELECT");
-            press("Wand");
-            press("Params");
+            press("Mark"); press("Wand");
+            press("Refine"); press("Params");
             check(key("Tap reach 14 dp") != null && key("Spread 12 dB") != null, "Auto wand defaults");
             checkBackLabel();
             screenshot("wand-params", lower.getWindow());
@@ -1481,7 +1618,7 @@ public final class NavigationCheck extends Instrumentation {
             fieldTap(seconds, 1480);
             check(app.selection == null && app.status.contains("lower floor"),
                 "Fixed reports the measured miss");
-            press("Params");
+            press("Refine"); press("Params");
             press("Level · fixed");
             press("Back");
             fieldTap(seconds, 1480);
@@ -1492,7 +1629,7 @@ public final class NavigationCheck extends Instrumentation {
             check(app.selection != null && app.selection.cells != null, "Wand tap");
             SpectralRegion wand = app.selection;
             press("SIFT");
-            press("Find all");
+            press("Find repeats"); press("Find all");
             ready();
             check(app.group.size() >= 2, "Search wand");
             press("Review");
@@ -1501,7 +1638,7 @@ public final class NavigationCheck extends Instrumentation {
             press("Back");
             check(app.page == Controls.Page.SIFT && !app.reviewing, "Return to opener");
             press("SELECT");
-            press("Brush");
+            press("Mark"); press("Brush");
             fieldTap(seconds, 280);
             check(app.selection.contains((int) (seconds * Wave.RATE), SpectralRegion.heightForHz(280)),
                 "Brush adds a separate band");
@@ -1512,7 +1649,7 @@ public final class NavigationCheck extends Instrumentation {
             }
             press("EDIT");
             screenshot("lcd-edit", lower.getWindow());
-            press("New canvas");
+            press("Cut & place"); press("New canvas");
             ready();
             check(!app.take.equals(take) && app.take.getName().endsWith(" canvas") && app.playFrame() == 0,
                 "Independent canvas");
@@ -1525,10 +1662,10 @@ public final class NavigationCheck extends Instrumentation {
             open(take);
             main(() -> app.select(wand));
             press("SIFT");
-            press("Find all");
+            press("Find repeats"); press("Find all");
             ready();
             press("EXPORT");
-            press("Export group");
+            press("Batch"); press("Export group");
             screenshot("popup-export", app.parameterDialog.getWindow());
             main(() -> {
                 EditText folder = (EditText) control("Project folder"),
@@ -1550,14 +1687,14 @@ public final class NavigationCheck extends Instrumentation {
             ready();
             check(
                 app.result.models[0] != null && app.result.models[0].reviewed, "Learn from accepted matches");
-            press("Evolve B");
+            press("Learn A / B"); press("Evolve B");
             ready();
             check(app.result.models[1] != null && !app.result.models[1].reviewed, "Fit a changing example");
-            press("Variations");
+            press("Find repeats"); press("Variations");
             ready();
             check(!app.group.isEmpty(), "Find timing variations");
             press("SELECT");
-            press("Fragments");
+            press("View"); press("Fragments");
             check(app.sceneMode && app.end > app.start, "Browse scenes");
             press("Scenes");
             check(!app.sceneMode, "Return to fragments");
@@ -1565,7 +1702,7 @@ public final class NavigationCheck extends Instrumentation {
             partialChecks(root);
             browserChecks(root);
             press("SELECT");
-            press("Lasso");
+            press("Mark"); press("Lasso");
             screenshot("lcd-select", lower.getWindow());
             // Exercise record-state actions without starting an input stream.
             main(() -> {
@@ -1578,6 +1715,9 @@ public final class NavigationCheck extends Instrumentation {
             check(app.mic.recording() && key("Save").isSelected(), "Record while armed");
             press("SETUP");
             check(key("Save").isSelected(), "Record state across pages");
+            capture(lower.getWindow());
+            check(((RecorderDisplay) field(panel, "lcd")).getContentDescription().toString().contains("REC · IN"),
+                "Compact LCD shows capture state and input level");
             main(() -> {
                 app.mic = null;
                 app.refresh();

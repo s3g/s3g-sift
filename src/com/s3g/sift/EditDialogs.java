@@ -100,7 +100,41 @@ final class EditDialogs {
         });
         app.showEditorDialog(popup);
     }
+    static void fades(SiftActivity app) {
+        TimeEdges edges = app.edges;
+        if (edges == null || !app.ready()) return;
+        int perMs = Wave.RATE / 1000;
+        int span = edges.to - edges.from;
+        int maxMs = (span + perMs - 1) / perMs;
+        int inMs = (edges.inLength() + perMs - 1) / perMs;
+        int outMs = (edges.outLength() + perMs - 1) / perMs;
+        SiftPopup popup = new SiftPopup(app, "Fades", "Preview the envelope with Play in Trim/Fade.");
+        LinearLayout form = popup.form();
+        Range in = new Range(app), out = new Range(app);
+        form.addView(in);
+        form.addView(out);
+        in.configure("Fade in (ms)", 0, maxMs, inMs);
+        out.configure("Fade out (ms)", 0, maxMs, outMs);
+        popup.cancelAction();
+        popup.action("Set fades", true, () -> {
+            Integer head = in.value(true);
+            if (head == null) return;
+            Integer tail = out.value(true);
+            if (tail == null) return;
+            if (app.edges == edges && app.ready() && (head != inMs || tail != outMs)) {
+                // Keep the sample-accurate handle position of an untouched endpoint.
+                if (head != inMs) edges.fadeIn = Math.min(span, head * perMs);
+                if (tail != outMs) edges.fadeOut = Math.min(span, tail * perMs);
+                app.edgeRange(edges.from, edges.to);
+            }
+            popup.dismiss();
+        });
+        app.showEditorDialog(popup);
+    }
     static void process(SiftActivity app) {
+        process(app, app.effect);
+    }
+    static void process(SiftActivity app, Transforms.Effect initialEffect) {
         java.io.File revision = app.working;
         String context = String.format(Locale.US, "%s  ·  %s  ·  %.2f s", Controls.LAYERS[app.selectedLayer],
             app.end > app.start ? (app.selection == null ? "Time selection" : "Spectral selection")
@@ -147,8 +181,8 @@ final class EditDialogs {
             tail.setVisibility(e == Transforms.Effect.ACCUMULATE ? View.VISIBLE : View.GONE);
             ir.setVisibility(e == Transforms.Effect.CONVOLVE ? View.VISIBLE : View.GONE);
         };
-        picker.setSelection(app.effect.ordinal());
-        select.accept(app.effect.ordinal());
+        picker.setSelection(initialEffect.ordinal());
+        select.accept(initialEffect.ordinal());
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> a, View v, int n, long id) {
                 select.accept(n);

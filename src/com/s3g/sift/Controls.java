@@ -7,6 +7,8 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.EnumMap;
 
 final class Controls extends LinearLayout {
     enum Page { TAKES, SELECT, EDIT, SIFT, ARRANGE, EXPORT, SETUP }
@@ -24,19 +26,30 @@ final class Controls extends LinearLayout {
     private final Key[][] layerKeys = new Key[3][LAYERS.length];
     private final Key[] takeKeys = new Key[TAKES_PER_PAGE], hitKeys = new Key[HITS_PER_PAGE];
     private final Key[] overlaps = new Key[SpectrumViewRange.Overlap.values().length];
+    private final EnumMap<TaskGroup,LinearLayout> groupPanels = new EnumMap<>(TaskGroup.class);
+    private final EnumMap<TaskGroup,Key> groupKeys = new EnumMap<>(TaskGroup.class);
+    private final LinearLayout[] groupColumns = new LinearLayout[Page.values().length];
+    private final ArrayList<LinearLayout> commonRows = new ArrayList<>();
+    private final Key[] effects = new Key[Transforms.Effect.values().length];
+    private final Key reviewExport, exportMix, goToMatches;
+    private final EnumMap<TaskGroup,TextView> purposes = new EnumMap<>(TaskGroup.class);
+    private final LinearLayout timeRail, exportLayers, rateRow;
+    private final TextView elapsed, duration;
     private final RecorderDisplay lcd;
     private final SeekBar scrub, similarity;
     private final LinearLayout matchRow, lensSheet, peelSheet;
     private final LinearLayout brushSheet;
     private final Key rateChoice;
     private final Key selectionGrid;
+    private final LinearLayout refineModes;
+    private final Key[] modeKeys = new Key[SpectralPaint.Blend.values().length];
     private final Key sceneUndo, sceneRedo;
     private final Key openBrush, sendClips, liftClip, duplicateSelection, copyClip, dropClip, previousClip,
         nextClip, clipTime, clipPitch, clipGain, soloClip, loopScene, groupEdit, clipFeather, mixExport;
     private final Key brushGain, timeSoft, freqSoft, detailFft, brushUndo, brushApply, brushLoop;
     private final Key[] listens = new Key[GainBrush.Listen.values().length];
     private final LinearLayout edgeSheet;
-    private final Key edgeEdit, edgeTrim, fadeIn, fadeOut, edgeApply;
+    private final Key edgeEdit, edgeTrim, fades, edgeApply;
     private final Key edgeStart, edgeEnd, stereoField;
     private final LinearLayout pasteSheet;
     private final Key pasteOriginal, pasteMode, pasteTime, pasteShift, pasteApply;
@@ -58,17 +71,16 @@ final class Controls extends LinearLayout {
     private final LinearLayout partialSheet;
     private final Key replaceTrack, addTrack, recallTrack, clearTrack, toneCanvas, residueCanvas, foreground,
         bed, libraryKey;
-    private final LinearLayout about, aboutFooter;
+    private final LinearLayout about;
     private final Key variations, evolveA, evolveB, groupA, groupB, scene;
-    private final Key aboutKey, aboutBack, openWav, libraryFolder, usbShare, wifiShare, saveAs;
-    private final Key process, separate, previewOriginal, previewEvents, previewBed, eventReview,
+    private final Key aboutKey, back, openWav, libraryFolder, usbShare, wifiShare, saveAs;
+    private final Key process, previewOriginal, previewEvents, previewBed, eventReview,
         eventExport, bedExport;
-    private final LinearLayout separationSheet;
     private final SeekBar durationSlider, sensitivitySlider;
     private final TextView durationValue, sensitivityValue;
     private final TextView takeCounter, hitCounter;
     private boolean dragging, resume;
-    private int lastHeight = -1, lastWidth = -1;
+    private boolean largeDisplay;
 
     Controls(Context context, SiftActivity app) {
         super(context);
@@ -77,14 +89,21 @@ final class Controls extends LinearLayout {
         setBackgroundColor(0xff191c16);
         tabs = new LinearLayout(context);
         addView(tabs);
-        for (Page p : Page.values())
-            tabKeys[p.ordinal()] = key(tabs, p.name(), () -> app.navigate(p), Key.TAB);
+        for (Page p : Page.values()) {
+            Key tab = key(tabs, p.name(), () -> app.navigate(p), Key.TAB);
+            tabKeys[p.ordinal()] = tab;
+            if (p != Page.TAKES) tab.setOnLongClickListener(v -> {
+                app.showTaskMenu(p);
+                return true;
+            });
+        }
         lcd = new RecorderDisplay(context, app);
         addView(lcd, new LayoutParams(-1, 0, 1));
         pages = new FrameLayout(context);
         addView(pages);
         for (Page p : Page.values())
             sheets[p.ordinal()] = sheet();
+        for (Page p : Page.values()) if (p != Page.TAKES) buildGroups(p);
         LinearLayout page = sheets[Page.TAKES.ordinal()];
         for (int i = 0; i < TAKES_PER_PAGE; i += 2) {
             LinearLayout row = row(page);
@@ -110,66 +129,88 @@ final class Controls extends LinearLayout {
             app.refresh();
         });
 
-        page = sheets[Page.SELECT.ordinal()];
-        r = row(page);
-        for (SiftActivity.Tool t : SiftActivity.Tool.values())
+        page = groupPanels.get(TaskGroup.MARK);
+        for (SiftActivity.Tool t : SiftActivity.Tool.values()) {
+            if (t.ordinal() % 3 == 0) r = row(page);
             tools[t.ordinal()] = key(r, t.name(), () -> app.chooseTool(t), Key.CHOICE);
+        }
+        refineModes = row(groupPanels.get(TaskGroup.REFINE));
+        for (SpectralPaint.Blend mode : SpectralPaint.Blend.values()) {
+            String label = mode == SpectralPaint.Blend.NEW ? "Replace" : mode == SpectralPaint.Blend.ADD ? "Add" : "Subtract";
+            modeKeys[mode.ordinal()] = key(refineModes, label, () -> app.setBlend(mode), Key.CHOICE);
+        }
+        r = row(groupPanels.get(TaskGroup.REFINE));
+        params = key(r, "Params", () -> app.configureTool(true));
+        whole = key(r, "Clear selection", app::whole);
+        page = groupPanels.get(TaskGroup.VIEW);
         r = row(page);
         zoomOut = key(r, "Zoom −", () -> app.field.zoom(.5));
         zoomIn = key(r, "Zoom +", () -> app.field.zoom(2));
         fit = key(r, "Fit selection", () -> app.field.fitSelection());
+        r = row(page);
         full = key(r, "Full view", () -> app.field.fullView());
-        selectLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
+        selectLens = key(r, "Stereo lens", () -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
         r = row(page);
         scene = key(r, "Fragments", app::toggleScenes, Key.CHOICE);
         previous = key(r, "‹ Frag", () -> app.fragment(-1));
-        whole = key(r, "Whole", app::whole);
         next = key(r, "Frag ›", () -> app.fragment(1));
         similar = key(r, "Similar", app::similar);
-        params = key(r, "Params", () -> app.configureTool(true));
 
-        page = sheets[Page.EDIT.ordinal()];
-        layerRow(page, 0);
+        page = groupPanels.get(TaskGroup.CUT);
         r = row(page);
         cut = key(r, "Cut", () -> app.edit(TakeEditor.Op.CUT));
         copy = key(r, "Copy", () -> app.edit(TakeEditor.Op.COPY));
         paste = key(r, "Paste", app::openPaste);
-        erase = key(r, "Erase", () -> app.edit(TakeEditor.Op.REMOVE));
-        edgeEdit = key(r, "Trim/Fade", () -> app.openWorkPanel(SiftActivity.WorkPanel.EDGES));
-        editProcess = key(r, "Process", app::process);
         r = row(page);
-        toneEdit = key(r, "Tone", () -> app.openWorkPanel(SiftActivity.WorkPanel.TONE));
-        stereoField = key(r, "Stereo", () -> new StereoDialog(app).show());
+        erase = key(r, "Erase", () -> app.edit(TakeEditor.Op.REMOVE));
         newCanvas = key(r, "New canvas", app::newCanvas);
+        r = row(groupPanels.get(TaskGroup.SHAPE));
+        openBrush = key(r, "Gain brush", app.compose::openBrush);
+        toneEdit = key(r, "Tone", () -> app.openWorkPanel(SiftActivity.WorkPanel.TONE));
+        edgeEdit = key(r, "Trim/Fade", () -> app.openWorkPanel(SiftActivity.WorkPanel.EDGES));
+        page = groupPanels.get(TaskGroup.PROCESS);
+        for (Transforms.Effect effect : Transforms.Effect.values()) {
+            if (effect.ordinal() % 3 == 0) r = row(page);
+            effects[effect.ordinal()] = key(r, effect.label, () -> EditDialogs.process(app, effect));
+        }
+        stereoField = key(r, "Stereo", () -> new StereoDialog(app).show());
+        layerRow(commonRow(Page.EDIT), 0);
+        r = commonRow(Page.EDIT);
         undo = key(r, "Undo", () -> app.historyAction(SiftActivity.HistoryAction.UNDO));
         redo = key(r, "Redo", () -> app.historyAction(SiftActivity.HistoryAction.REDO));
         saveWork = key(r, "Save work", () -> EditDialogs.save(app));
+        editProcess = key(r, "Cancel render", app::cancelRender);
 
-        openBrush = key(r, "Gain brush", app.compose::openBrush);
-        page = sheets[Page.ARRANGE.ordinal()];
+        page = groupPanels.get(TaskGroup.CLIPS);
         r = row(page);
         liftClip = key(r, "Lift", () -> app.compose.add(false, true));
         duplicateSelection = key(r, "Duplicate", () -> app.compose.add(false, false));
+        r = row(page);
         copyClip = key(r, "Copy clip", app.compose::duplicate);
         dropClip = key(r, "Delete clip", app.compose::delete);
+        r = commonRow(Page.ARRANGE);
         sceneUndo = key(r, "Undo", () -> app.compose.history(true));
         sceneRedo = key(r, "Redo", () -> app.compose.history(false));
+        page = groupPanels.get(TaskGroup.PLACEMENT);
         r = row(page);
         previousClip = key(r, "‹ Clip", () -> app.compose.select(app.compose.scene.selected - 1));
         nextClip = key(r, "Clip ›", () -> app.compose.select(app.compose.scene.selected + 1));
+        r = row(page);
         clipTime = key(r, "Start", app.compose::position);
         clipPitch = key(r, "Pitch", app.compose::pitch);
+        r = row(page);
         clipGain = key(r, "Gain", app.compose::gain);
+        clipFeather = key(r, "Feather", app.compose::clipFeather);
+        page = groupPanels.get(TaskGroup.GROUPS);
         r = row(page);
         soloClip = key(r, "Solo", app.compose::solo);
         loopScene = key(r, "Loop", app.compose::toggleLoop);
+        r = row(page);
         groupEdit = key(r, "Group", app.compose::group);
-        clipFeather = key(r, "Feather", app.compose::clipFeather);
         mixExport = key(r, "Export mix", app::exportArrangement);
 
         brushSheet = sheet();
         r = row(brushSheet);
-        key(r, "Back", app::backWorkPanel);
         for (GainBrush.Listen m : GainBrush.Listen.values())
             listens[m.ordinal()] = key(r, m.name(), () -> app.compose.changeBrushMode(m), Key.CHOICE);
         brushLoop = key(r, "Loop", app.compose::toggleLoop);
@@ -187,22 +228,24 @@ final class Controls extends LinearLayout {
         key(r, "Zoom +", () -> app.field.zoom(2));
         brushUndo = key(r, "Undo stroke", app.compose::undoStroke);
         brushApply = key(r, "Apply brush", app::applyBrush);
-        page = sheets[Page.SIFT.ordinal()];
+        page = groupPanels.get(TaskGroup.REPEATS);
         r = row(page);
         find = key(r, "Find all", app::findAll);
         variations = key(r, "Variations", () -> app.findAll(true));
+        r = row(page);
         review = key(r, "Review", () -> app.showReview(true));
-        separate = key(r, "Separate", app::openSeparation);
-        process = key(r, "Process", app::process);
+        siftLens = key(r, "Stereo lens", () -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
+        matchRow = row(page);
+        matchValue = counter(matchRow);
+        page = groupPanels.get(TaskGroup.LEARN);
         r = row(page);
         learnA = learn(r, "Learn A", 0);
         learnB = learn(r, "Learn B", 2);
+        r = row(page);
         evolveA = key(r, "Evolve A", () -> app.learnExamples(0, false));
         evolveB = key(r, "Evolve B", () -> app.learnExamples(1, false));
-        siftLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
-        layerRow(page, 1);
-        matchRow = row(page);
-        matchValue = counter(matchRow);
+        process = key(r, "Process layer", app::process);
+        layerRow(row(page), 1);
         similarity = new SeekBar(context);
         similarity.setMax(100 - Occurrences.MIN_SIMILARITY);
         similarity.setContentDescription("Similarity cutoff");
@@ -221,19 +264,16 @@ final class Controls extends LinearLayout {
 
         edgeSheet = sheet();
         r = row(edgeSheet);
-        key(r, "Back", app::backWorkPanel);
         key(r, "Whole take", () -> app.edgeRange(0,app.frames));
         edgeTrim = key(r, "Trim on", () -> { app.edges.trim = !app.edges.trim; app.refresh(); }, Key.CHOICE);
         r = row(edgeSheet);
-        fadeIn = key(r, "Fade in", () -> app.fadeParameter(true));
-        fadeOut = key(r, "Fade out", () -> app.fadeParameter(false));
+        fades = key(r, "Fades…", () -> EditDialogs.fades(app));
         edgeApply = key(r, "Apply edges", app::applyEdges);
         r = row(edgeSheet);
         edgeStart = key(r, "Start", () -> app.edgeParameter(true));
         edgeEnd = key(r, "End", () -> app.edgeParameter(false));
         pasteSheet = sheet();
         r = row(pasteSheet);
-        key(r, "Back", app::backWorkPanel);
         pasteOriginal = key(r, "Original", () -> app.pasteAt(app.placement.origin, app.placement.anchorHz));
         key(r, "Playhead", () -> app.pasteAt(app.playFrame(), app.placement.anchorHz + app.placement.shiftHz));
         pasteMode = key(r, "Mix", () -> { app.placement.mix = !app.placement.mix; app.refresh(); }, Key.CHOICE);
@@ -253,7 +293,6 @@ final class Controls extends LinearLayout {
         toneLevel = new SliderRow(row(toneSheet), "Tone amount", 200,
             value -> app.toneValue(value - app.toneControl.limit));
         r = row(toneSheet);
-        key(r, "Back", app::backWorkPanel);
         toneBypass = key(r, "Bypass", () -> { app.tone.bypass = !app.tone.bypass; app.refresh(); }, Key.CHOICE);
         toneReset = key(r, "Reset", () -> {
             app.tone.settings = SpectralTone.Settings.FLAT;
@@ -264,7 +303,6 @@ final class Controls extends LinearLayout {
 
         lensSheet = sheet();
         r = row(lensSheet);
-        key(r,"Back",app::backWorkPanel);
         for (StereoLens.Mode mode : StereoLens.Mode.values()) {
             String label = mode == StereoLens.Mode.LEVEL ? "Level" : mode == StereoLens.Mode.BALANCE ? "Balance" : "Coherence";
             lensModes[mode.ordinal()] = key(r,label,() -> app.changeLens(mode,0,100),Key.CHOICE);
@@ -277,7 +315,6 @@ final class Controls extends LinearLayout {
 
         peelSheet = sheet();
         r = row(peelSheet);
-        key(r,"Back",app::backWorkPanel);
         peelLens = key(r,"Stereo lens",() -> app.openWorkPanel(SiftActivity.WorkPanel.LENS));
         applyPeel = key(r,"Apply mix",app::applyPeel);
         r = row(peelSheet);
@@ -286,39 +323,46 @@ final class Controls extends LinearLayout {
         peelCutoff = new SliderRow(row(peelSheet),"Peel similarity",100-Occurrences.MIN_SIMILARITY,
             v -> app.setSimilarity(v+Occurrences.MIN_SIMILARITY));
 
-        page = sheets[Page.EXPORT.ordinal()];
-        layerRow(page, 2);
+        page = groupPanels.get(TaskGroup.SINGLE);
         r = row(page);
-        rateChoice = key(r, "WAV rate", app::toggleWavRate);
         exportWhole = key(r, "Whole take", app::whole);
-        exportReview = key(r, "Review group", () -> app.showReview(true));
         r = row(page);
         export = key(r, "Export WAV", app::exportSingle);
         saveAs = key(r, "Save as…", app::export);
+        r = row(groupPanels.get(TaskGroup.BATCH));
+        exportReview = key(r, "Review group", () -> app.showReview(true));
         groupExport = key(r, "Export group", app::exportGroup);
+        goToMatches = key(row(groupPanels.get(TaskGroup.BATCH)), "Go to matches", () -> app.chooseGroup(TaskGroup.REPEATS));
+        exportMix = key(row(groupPanels.get(TaskGroup.MIX)), "Export mix", app::exportArrangement);
+        exportLayers = commonRow(Page.EXPORT);
+        layerRow(exportLayers, 2);
+        rateRow = commonRow(Page.EXPORT);
+        rateChoice = key(rateRow, "WAV rate", app::toggleWavRate);
 
-        page = sheets[Page.SETUP.ordinal()];
-        r = row(page);
-        libraryFolder = key(r, "Library folder", app::chooseFolder);
-        usbShare = key(r, "Share USB", app::toggleUsbShare, Key.CHOICE);
-        wifiShare = key(r, "Share WiFi", app::wifiTransfer, Key.CHOICE);
+        r = row(groupPanels.get(TaskGroup.AUDIO));
+        input = key(r, "Input mic", app::toggleInput, Key.CHOICE);
         listen = key(r, "Listen auto", app::toggleListen, Key.CHOICE);
+        page = groupPanels.get(TaskGroup.SPECTRUM);
         r = row(page);
         for (int i = 0; i < FFT.length; i++) {
             final int size = FFT[i];
             sizes[i] = key(r, "FFT " + size, () -> app.setFft(size), Key.CHOICE);
         }
-        input = key(r, "Input mic", app::toggleInput, Key.CHOICE);
         r = row(page);
         for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values())
             overlaps[overlap.ordinal()] =
                 key(r, "Overlap " + overlap.label, () -> app.setDisplayOverlap(overlap), Key.CHOICE);
+        page = groupPanels.get(TaskGroup.FILES);
+        r = row(page);
+        libraryFolder = key(r, "Library folder", app::chooseFolder);
         aboutKey = key(r, "About", () -> app.showAbout(true));
+        r = row(page);
+        usbShare = key(r, "Share USB", app::toggleUsbShare, Key.CHOICE);
+        wifiShare = key(r, "Share WiFi", app::wifiTransfer, Key.CHOICE);
         configSheet = sheet();
         r = row(configSheet);
         selectionGrid = key(r, "Grid", app::selectGrid);
         blend = key(r, "Blend", app::cycleBlend, Key.CHOICE);
-        key(r, "Back", () -> app.configureTool(false));
         r = row(configSheet);
         threshold = key(r, "Threshold",
             ()
@@ -356,7 +400,6 @@ final class Controls extends LinearLayout {
         toneCanvas = key(r, "Keep tones", () -> app.partialCanvas(Partials.Mix.TONES));
         residueCanvas = key(r, "Keep residue", () -> app.partialCanvas(Partials.Mix.RESIDUE));
         r = row(partialSheet);
-        key(r, "Back", () -> app.configureTool(false));
         clearTrack = key(r, "Deselect", () -> {
             if (app.processJob)
                 app.cancelRender();
@@ -365,10 +408,11 @@ final class Controls extends LinearLayout {
         });
         recallTrack = key(r, "Recall tracks", app::recallPartials);
 
-        separationSheet = sheet();
+        LinearLayout separationSheet = groupPanels.get(TaskGroup.EVENTS);
         r = row(separationSheet);
         durationValue = counter(r);
         durationSlider = separationSlider(r, "Ambience duration", 29, true);
+        r = row(separationSheet);
         sensitivityValue = counter(r);
         sensitivitySlider = separationSlider(r, "Sensitivity", 100, false);
         r = row(separationSheet);
@@ -376,7 +420,6 @@ final class Controls extends LinearLayout {
         previewEvents = key(r, "Events", () -> app.previewSeparation(EventBed.EVENTS), Key.CHOICE);
         previewBed = key(r, "Bed", () -> app.previewSeparation(EventBed.BED), Key.CHOICE);
         r = row(separationSheet);
-        key(r, "Back", () -> app.navigate(Page.SIFT));
         eventReview = key(r, "Review events", app::reviewEvents);
         eventExport = key(r, "Export events", () -> {
             app.setGroup(app.eventBed.items);
@@ -389,7 +432,8 @@ final class Controls extends LinearLayout {
         sendClips = key(r, "Send to Arrange", () -> app.compose.add(true, true));
         groupA = key(r, "Learn group A", () -> app.learnExamples(0, true));
         groupB = key(r, "Learn group B", () -> app.learnExamples(1, true));
-        key(r, "Back", () -> app.showReview(false));
+        r = row(reviewSheet);
+        reviewExport = key(r, "Export checked", () -> app.chooseGroup(TaskGroup.BATCH));
         r = row(reviewSheet);
         for (int i = 0; i < HITS_PER_PAGE; i++) {
             final int slot = i;
@@ -440,21 +484,26 @@ final class Controls extends LinearLayout {
         aboutRow(credits, "PROCESS",
             "Partial tracking, sine synthesis, spectral accumulation, convolution, phase-vocoder pitch and time.");
         aboutRow(credits, "TYPE", "IBM Plex Mono by IBM Corp.\nSIL Open Font License 1.1");
-        aboutFooter = new LinearLayout(context);
-        LayoutParams aboutRail = new LayoutParams(-1, dp(42));
-        aboutRail.topMargin = dp(7);
-        about.addView(aboutFooter, aboutRail);
-        for (int i = 0; i < 3; i++)
-            addCell(aboutFooter, new Space(context), 5);
-        aboutBack = key(aboutFooter, "Back", () -> app.showAbout(false));
-
         scrub = new SeekBar(context);
         scrub.setContentDescription("Playback position");
         scrub.setProgressTintList(ColorStateList.valueOf(LIGHT));
         scrub.setThumbTintList(ColorStateList.valueOf(LIGHT));
         scrub.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
         scrub.setKeyProgressIncrement(Wave.RATE / 4);
-        addView(scrub);
+        timeRail = new LinearLayout(context);
+        timeRail.setGravity(Gravity.CENTER_VERTICAL);
+        addView(timeRail);
+        back = key(timeRail, "Back", app::returnToParent, Key.BACK);
+        back.setText("‹ Back");
+        LayoutParams backSlot = new LayoutParams(dp(78), -1);
+        backSlot.rightMargin = dp(8);
+        backSlot.bottomMargin = dp(3);
+        back.setLayoutParams(backSlot);
+        elapsed = clockLabel();
+        duration = clockLabel();
+        timeRail.addView(elapsed);
+        timeRail.addView(scrub, new LayoutParams(0, -1, 1));
+        timeRail.addView(duration);
         bindScrub();
         transport = new LinearLayout(context);
         addView(transport);
@@ -463,6 +512,8 @@ final class Controls extends LinearLayout {
         stop = key(transport, "Stop", app::transportStop, Key.STOP);
         arm = key(transport, "Arm", app::arm, Key.ARM);
         record = key(transport, "Record", app::record, Key.RECORD);
+        for (LinearLayout group : groupPanels.values())
+            group.setWeightSum(Math.max(3, group.getChildCount() - 1));
         refresh();
     }
     private void bindScrub() {
@@ -475,8 +526,10 @@ final class Controls extends LinearLayout {
             public void onProgressChanged(SeekBar bar, int pos, boolean user) {
                 if (!user)
                     return;
-                if (dragging)
+                if (dragging) {
                     lcd.update(pos);
+                    elapsed.setText(SiftActivity.time(pos));
+                }
                 else {
                     boolean playing = app.playing();
                     app.stopAudio();
@@ -493,6 +546,53 @@ final class Controls extends LinearLayout {
                     app.transportPlay();
             }
         });
+    }
+    private TextView clockLabel() {
+        TextView label = new TextView(getContext());
+        label.setTextSize(12);
+        label.setTypeface(app.mono);
+        label.setTextColor(DIM);
+        label.setSingleLine();
+        return label;
+    }
+    private void buildGroups(Page page) {
+        LinearLayout sheet = sheets[page.ordinal()];
+        sheet.setOrientation(HORIZONTAL);
+        LinearLayout rail = new LinearLayout(getContext());
+        rail.setOrientation(VERTICAL);
+        rail.setWeightSum(4);
+        sheet.addView(rail, new LayoutParams(0, -1, 1));
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(VERTICAL);
+        LayoutParams right = new LayoutParams(0, -1, 2.9f);
+        right.leftMargin = dp(10);
+        sheet.addView(column, right);
+        groupColumns[page.ordinal()] = column;
+        FrameLayout stack = new FrameLayout(getContext());
+        column.addView(stack, new LayoutParams(-1, 0, 1));
+        for (TaskGroup group : TaskGroup.values()) {
+            if (group.page != page) continue;
+            groupKeys.put(group, key(row(rail), group.label, () -> app.chooseGroup(group), Key.GROUP));
+            LinearLayout panel = new LinearLayout(getContext());
+            panel.setOrientation(VERTICAL);
+            stack.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+            groupPanels.put(group, panel);
+            TextView purpose = clockLabel();
+            purpose.setTypeface(app.medium);
+            purpose.setSingleLine(false);
+            purpose.setMaxLines(2);
+            purpose.setText(group.purpose);
+            panel.addView(purpose);
+            purposes.put(group, purpose);
+        }
+    }
+    private LinearLayout commonRow(Page page) {
+        LinearLayout r = row(groupColumns[page.ordinal()]);
+        LayoutParams lp = (LayoutParams) r.getLayoutParams();
+        lp.weight = 0;
+        lp.height = dp(38);
+        commonRows.add(r);
+        return r;
     }
     private LinearLayout sheet() {
         LinearLayout page = new LinearLayout(getContext());
@@ -564,8 +664,7 @@ final class Controls extends LinearLayout {
         addCell(row, slider, 7);
         return slider;
     }
-    private void layerRow(LinearLayout page, int index) {
-        LinearLayout r = row(page);
+    private void layerRow(LinearLayout r, int index) {
         for (int i = 0; i < LAYERS.length; i++) {
             final int which = i;
             layerKeys[index][i] = key(r, LAYERS[i], () -> app.layer(which), Key.CHOICE);
@@ -643,25 +742,25 @@ final class Controls extends LinearLayout {
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
         int h = MeasureSpec.getSize(hSpec), w = MeasureSpec.getSize(wSpec);
-        if (h != lastHeight || w != lastWidth) {
-            lastHeight = h;
-            lastWidth = w;
-            float scale = Math.min(1, h / (float) dp(405));
-            int margin = Math.min(dp(18), Math.round(w * .034f));
-            setPadding(margin, Math.round(dp(7) * scale), margin, Math.round(dp(7) * scale));
-            tabs.getLayoutParams().height = Math.round(dp(43) * scale);
-            int rows = matchRow.getVisibility() == VISIBLE ? 4 : 3;
-            pages.getLayoutParams().height = Math.round(dp(42) * scale) * rows + (rows - 1) * dp(7);
-            aboutFooter.getLayoutParams().height = Math.round(dp(42) * scale);
-            ((LayoutParams) about.getLayoutParams()).topMargin = Math.round(dp(12) * scale);
-            LayoutParams card = (LayoutParams) lcd.getLayoutParams();
-            card.topMargin = Math.round(dp(12) * scale);
-            card.bottomMargin = Math.round(dp(13) * scale);
-            LayoutParams rail = (LayoutParams) scrub.getLayoutParams();
-            rail.topMargin = Math.round(dp(6) * scale);
-            rail.height = Math.round(dp(28) * scale);
-            transport.getLayoutParams().height = Math.round(dp(49) * scale);
-        }
+        float scale = Math.min(1, h / (float) dp(405));
+        int margin = Math.min(dp(18), Math.round(w * .034f));
+        setPadding(margin, Math.round(dp(7) * scale), margin, Math.round(dp(7) * scale));
+        tabs.getLayoutParams().height = Math.round(dp(43) * scale);
+        ((LayoutParams) about.getLayoutParams()).topMargin = Math.round(dp(12) * scale);
+        LayoutParams card = (LayoutParams) lcd.getLayoutParams();
+        card.topMargin = Math.round(dp(8) * scale);
+        card.bottomMargin = Math.round(dp(8) * scale);
+        card.height = largeDisplay ? 0 : Math.round(dp(35) * scale);
+        card.weight = largeDisplay ? 1 : 0;
+        LayoutParams body = (LayoutParams) pages.getLayoutParams();
+        body.height = largeDisplay ? 3 * Math.round(dp(42) * scale) + 2 * dp(7) : 0;
+        body.weight = largeDisplay ? 0 : 1;
+        for (LinearLayout row : commonRows)
+            row.getLayoutParams().height = Math.round(dp(38) * scale);
+        LayoutParams rail = (LayoutParams) timeRail.getLayoutParams();
+        rail.topMargin = Math.round(dp(6) * scale);
+        rail.height = Math.round(dp(back.getVisibility() == VISIBLE ? 51 : 28) * scale);
+        transport.getLayoutParams().height = Math.round(dp(49) * scale);
         super.onMeasure(wSpec, hSpec);
     }
     private void updateLibrary(boolean enabled) {
@@ -702,12 +801,16 @@ final class Controls extends LinearLayout {
         hitNext.state(enabled && app.reviewPage + 1 < pages, false);
         hitCounter.setText((app.reviewPage + 1) + " / " + pages);
     }
+    private void groupPurpose(TaskGroup group, String text) {
+        TextView label = purposes.get(group);
+        if (!text.contentEquals(label.getText())) label.setText(text);
+    }
     void refresh() {
         if (record == null)
             return;
         boolean configOpen = app.page == Page.SELECT && app.toolSettings;
         boolean reviewOpen = app.reviewing && !app.group.isEmpty();
-        boolean separationOpen = app.separating && app.page == Page.SIFT && !reviewOpen;
+        boolean separationOpen = app.separating() && !reviewOpen;
         boolean lensOpen = app.workPanel == SiftActivity.WorkPanel.LENS;
         boolean peelOpen = app.workPanel == SiftActivity.WorkPanel.PEEL;
         boolean toneOpen = app.workPanel == SiftActivity.WorkPanel.TONE && app.tone != null;
@@ -721,12 +824,8 @@ final class Controls extends LinearLayout {
         toneSheet.setVisibility(toneOpen ? VISIBLE : GONE);
         lensSheet.setVisibility(lensOpen ? VISIBLE : GONE);
         peelSheet.setVisibility(peelOpen ? VISIBLE : GONE);
-        boolean adjust = !specialized && app.page == Page.SIFT && app.exactSearch != null && !reviewOpen && !separationOpen;
-        if (adjust != (matchRow.getVisibility() == VISIBLE)) {
-            matchRow.setVisibility(adjust ? VISIBLE : GONE);
-            lastHeight = -1;
-            requestLayout();
-        }
+        boolean adjust = !specialized && app.activeGroup() == TaskGroup.REPEATS && app.exactSearch != null && !reviewOpen;
+        matchRow.setVisibility(adjust ? VISIBLE : GONE);
         if (adjust) {
             matchValue.setText("Similarity " + app.similarity + "%");
             similarity.setProgress(app.similarity - Occurrences.MIN_SIMILARITY);
@@ -734,22 +833,34 @@ final class Controls extends LinearLayout {
         }
         boolean aboutOpen = app.aboutOpen && app.page == Page.SETUP;
         boolean aboutChanged = (about.getVisibility() == VISIBLE) != aboutOpen;
-        boolean restoreAboutFocus = aboutChanged && (aboutKey.hasFocus() || aboutBack.hasFocus());
-        lcd.setVisibility(aboutOpen ? GONE : VISIBLE);
+        boolean restoreAboutFocus = aboutChanged && (aboutKey.hasFocus() || back.hasFocus());
+        back.setVisibility(specialized || reviewOpen || configOpen || aboutOpen ? VISIBLE : GONE);
+        if (largeDisplay != (app.page == Page.TAKES)) {
+            largeDisplay = app.page == Page.TAKES;
+            requestLayout();
+        }
+        lcd.setVisibility(aboutOpen && app.mic == null ? GONE : VISIBLE);
         pages.setVisibility(aboutOpen ? GONE : VISIBLE);
         about.setVisibility(aboutOpen ? VISIBLE : GONE);
-        if (restoreAboutFocus)
-            (aboutOpen ? aboutBack : aboutKey).requestFocus();
         for (Page p : Page.values()) {
             boolean selected = app.page == p;
             tabKeys[p.ordinal()].state(true, selected);
-            sheets[p.ordinal()].setVisibility(selected && !specialized && !reviewOpen && !configOpen && !separationOpen ? VISIBLE : GONE);
+            sheets[p.ordinal()].setVisibility(selected && !specialized && !reviewOpen && !configOpen ? VISIBLE : GONE);
         }
         boolean partialOpen = configOpen && app.tool == SiftActivity.Tool.PARTIAL;
         configSheet.setVisibility(configOpen && !partialOpen ? VISIBLE : GONE);
         partialSheet.setVisibility(partialOpen ? VISIBLE : GONE);
-        separationSheet.setVisibility(separationOpen ? VISIBLE : GONE);
+        if (app.activeGroup() != null) {
+            for (TaskGroup group : TaskGroup.values()) {
+                if (group.page != app.page) continue;
+                boolean current = app.activeGroup() == group;
+                groupKeys.get(group).state(true, current);
+                groupPanels.get(group).setVisibility(current ? VISIBLE : GONE);
+            }
+        }
         reviewSheet.setVisibility(reviewOpen ? VISIBLE : GONE);
+        if (restoreAboutFocus)
+            (aboutOpen ? back : aboutKey).requestFocus();
         boolean free = app.task.isEmpty(), idle = app.mic == null && free, has = app.frames > 0,
                 analyzed = app.result != null;
         boolean selected = app.end > app.start, ready = app.ready(), source = app.selectedLayer == 0;
@@ -767,7 +878,10 @@ final class Controls extends LinearLayout {
             scrub.setMax(Math.max(1, app.timeline()));
             scrub.setProgress(app.mic != null ? 0 : app.playFrame());
         }
-        lcd.update(dragging ? scrub.getProgress() : app.playFrame());
+        int at = dragging ? scrub.getProgress() : app.playFrame();
+        elapsed.setText(SiftActivity.time(app.mic == null ? at : rec ? app.mic.frames : 0));
+        duration.setText(app.mic == null ? SiftActivity.time(app.timeline()) : rec ? "REC" : "ARM");
+        lcd.update(at);
         boolean wand = app.tool == SiftActivity.Tool.WAND, brush = app.tool == SiftActivity.Tool.BRUSH;
         if (painting) {
             GainBrush b = app.compose.brush;
@@ -786,8 +900,7 @@ final class Controls extends LinearLayout {
             TimeEdges e = app.edges;
             edgeTrim.caption(e.trim ? "Trim on" : "Trim off");
             edgeTrim.state(ready, e.trim);
-            fadeIn.caption("Fade in " + Math.round(e.inLength()/48f) + " ms");
-            fadeOut.caption("Fade out " + Math.round(e.outLength()/48f) + " ms");
+            fades.caption("Fades… " + Math.round(e.inLength()/48f) + " / " + Math.round(e.outLength()/48f) + " ms");
             edgeApply.state(ready && e.changes(), false);
             edgeStart.caption(String.format(java.util.Locale.US, "Start %.3f s", e.from/(double)Wave.RATE));
             edgeEnd.caption(String.format(java.util.Locale.US, "End %.3f s", e.to/(double)Wave.RATE));
@@ -890,10 +1003,9 @@ final class Controls extends LinearLayout {
             return;
         }
         if (reviewOpen) {
-            int checked = 0;
-            for (Occurrences.Item hit : app.group)
-                if (hit.included)
-                    checked++;
+            int checked = app.includedCount();
+            reviewExport.primary = true;
+            reviewExport.state(ready && checked > 0, false);
             sendClips.state(ready && checked > 0 && app.compose.scene != null, false);
             groupA.state(ready && checked >= 2, false);
             groupB.state(ready && checked >= 2, false);
@@ -908,6 +1020,9 @@ final class Controls extends LinearLayout {
                 for (SiftActivity.Tool t : SiftActivity.Tool.values())
                     tools[t.ordinal()].state(canSelect, app.tool == t);
                 boolean partial = app.tool == SiftActivity.Tool.PARTIAL;
+                refineModes.setVisibility(wand || brush ? VISIBLE : GONE);
+                for (SpectralPaint.Blend mode : SpectralPaint.Blend.values())
+                    modeKeys[mode.ordinal()].state(idle, mode == app.blend());
                 params.caption(partial ? "Tracks" : "Params");
                 params.state(idle && (wand || brush || partial), false);
                 selectLens.state(ready && app.channels == 2,app.lens.mode != StereoLens.Mode.LEVEL);
@@ -954,16 +1069,22 @@ final class Controls extends LinearLayout {
                 undo.state(ready && app.history.cursor > 0, false);
                 redo.state(ready && app.history.cursor + 1 < app.history.revisions.size(), false);
                 saveWork.state(ready, false);
-                editProcess.caption(app.processJob ? "Cancel render" : "Process");
-                editProcess.state(ready || app.processJob, false);
+                editProcess.setVisibility(app.processJob ? VISIBLE : GONE);
+                editProcess.state(app.processJob, false);
+                for (Key effect : effects) effect.state(ready, false);
                 updateLayers(0, idle, has, analyzed);
                 break;
             case SIFT:
                 siftLens.state(ready && app.channels == 2,app.lens.mode != StereoLens.Mode.LEVEL);
                 openPeel.state(ready && app.exactSearch != null,false);
-                separate.state(ready, false);
-                process.caption(app.processJob ? "Cancel render" : "Process");
+                process.caption(app.processJob ? "Cancel render" : "Process layer");
                 process.state(ready || app.processJob, false);
+                find.primary = app.group.isEmpty();
+                review.primary = !app.group.isEmpty();
+                groupPurpose(TaskGroup.REPEATS, app.group.isEmpty()
+                    ? (selected ? "Find close matches or allow timing variations." : TaskGroup.REPEATS.purpose)
+                    : app.exactSearch != null ? "Adjust similarity, then review the sounds to keep."
+                                              : "Review the sounds to keep or select a new example.");
                 find.state(ready && selected, false);
                 variations.state(ready && selected, false);
                 evolveA.state(ready && selected, false);
@@ -974,12 +1095,20 @@ final class Controls extends LinearLayout {
                 updateLayers(1, idle, has, analyzed);
                 break;
             case EXPORT:
-                rateChoice.setVisibility(app.captureRate == Wave.RATE ? GONE : VISIBLE);
+                rateRow.setVisibility(app.captureRate == Wave.RATE ? GONE : VISIBLE);
+                exportLayers.setVisibility(app.activeGroup() == TaskGroup.MIX
+                    || (app.activeGroup() == TaskGroup.BATCH && app.eventGroup()) ? GONE : VISIBLE);
+                goToMatches.setVisibility(app.group.isEmpty() ? VISIBLE : GONE);
+                goToMatches.state(ready, false);
+                groupPurpose(TaskGroup.BATCH, app.group.isEmpty() ? "Find repeats or review events to build a group."
+                    : TaskGroup.BATCH.purpose);
+                groupExport.primary = true;
+                exportMix.state(ready && app.compose.scene != null && !app.compose.scene.clips.isEmpty(), false);
                 rateChoice.caption("WAV " + app.wavRate() / 1000 + " kHz");
                 rateChoice.state(ready, app.originalSpeed);
                 exportWhole.state(idle && has, false);
                 exportReview.state(ready && !app.group.isEmpty(), false);
-                groupExport.state(ready && !app.group.isEmpty(), false);
+                groupExport.state(ready && app.includedCount() > 0, false);
                 export.state(idle && has && (!app.busy() || source), false);
                 saveAs.state(export.isEnabled(), false);
                 updateLayers(2, idle, has, analyzed);
@@ -1054,8 +1183,9 @@ final class Controls extends LinearLayout {
     }
     /** One native focus/touch target draws its own underline, command face and independent focus ring. */
     private final class Key extends Button {
-        static final int ACTION = 0, CHOICE = 1, TAB = 2, PLAY = 3, PAUSE = 4, STOP = 5, ARM = 6, RECORD = 7;
+        static final int BACK = -2, GROUP = -1, ACTION = 0, CHOICE = 1, TAB = 2, PLAY = 3, PAUSE = 4, STOP = 5, ARM = 6, RECORD = 7;
         final int kind;
+        boolean primary;
         final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path triangle = new Path();
         Key(Context c, int kind) {
@@ -1072,8 +1202,8 @@ final class Controls extends LinearLayout {
             setMinimumWidth(0);
             setBackground(null);
             setStateListAnimator(null);
-            setGravity(Gravity.CENTER);
-            setPadding(dp(3), 0, dp(3), 0);
+            setGravity(kind == GROUP ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
+            setPadding(dp(kind == GROUP ? 8 : 3), 0, dp(3), 0);
             setAutoSizeTextTypeUniformWithConfiguration(
                 10, kind >= PLAY ? 11 : 14, 1, TypedValue.COMPLEX_UNIT_SP);
             setFocusable(true);
@@ -1093,6 +1223,8 @@ final class Controls extends LinearLayout {
             }
             setSelected(selected);
             int fg = enabled ? (selected ? LIGHT : LABEL) : 0xff868b77;
+            if (primary && enabled) fg = 0xff23301f;
+            if (kind == BACK) fg = 0xfff1f6e9;
             if (kind >= PLAY && (enabled || selected))
                 fg = kind == RECORD || kind == ARM ? 0xffffd9bf : 0xffe8eed8;
             if (getCurrentTextColor() != fg)
@@ -1101,7 +1233,7 @@ final class Controls extends LinearLayout {
         @Override
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
-            int face = isSelected() ? ACTIVE : FACE;
+            int face = primary && isEnabled() ? LIGHT : isSelected() ? ACTIVE : FACE;
             if (kind >= PLAY) {
                 if (kind == PLAY)
                     face = 0xff394a32;
@@ -1113,10 +1245,15 @@ final class Controls extends LinearLayout {
                     face = 0xff24271f;
             }
             if (isPressed())
-                face = 0xff5a6246;
+                face = primary && isEnabled() ? 0xffb5c88d : 0xff5a6246;
+            if (kind == BACK) face = isPressed() ? 0xff4c625c : 0xff374943;
             ink.setStyle(Paint.Style.FILL);
             ink.setColor(kind == TAB && !isPressed() ? 0xff191c16 : face);
             c.drawRect(0, 0, w, h, ink);
+            if (kind == GROUP && isSelected()) {
+                ink.setColor(LIGHT);
+                c.drawRect(0, 0, dp(3), h, ink);
+            }
             if (kind == TAB || kind == CHOICE) {
                 ink.setColor(isSelected() ? LIGHT : LINE);
                 c.drawRect(0, h - dp(isSelected() ? 2 : 1), w, h, ink);

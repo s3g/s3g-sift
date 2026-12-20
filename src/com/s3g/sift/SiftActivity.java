@@ -72,7 +72,31 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     Transforms.Effect effect = Transforms.Effect.RESYNTH;
     final int[] processValues = new int[Transforms.Effect.values().length];
     int takePage, reviewPage;
-    boolean separating;
+    private final EnumMap<Controls.Page, TaskGroup> consoleGroups = new EnumMap<>(Controls.Page.class);
+    TaskGroup activeGroup() { return consoleGroups.get(page); }
+    boolean separating() { return activeGroup() == TaskGroup.EVENTS; }
+    void chooseGroup(TaskGroup group) {
+        consoleGroups.put(group.page, group);
+        navigate(group.page);
+        refresh();
+    }
+    void showTaskMenu(Controls.Page destination) {
+        ArrayList<TaskGroup> groups = new ArrayList<>();
+        for (TaskGroup group : TaskGroup.values())
+            if (group.page == destination) groups.add(group);
+        if (groups.isEmpty()) return;
+        String[] labels = new String[groups.size()];
+        for (int i = 0; i < groups.size(); i++) labels[i] = groups.get(i).label;
+        SiftPopup menu = new SiftPopup(this, destination.name(), "Choose a task");
+        menu.choices(labels, -1, i -> chooseGroup(groups.get(i)));
+        menu.cancelAction();
+        showEditorDialog(menu);
+    }
+    int includedCount() {
+        int count = 0;
+        for (Occurrences.Item item : group) if (item.included) count++;
+        return count;
+    }
     EventBed eventBed;
     int ambienceSeconds = EventBed.DEFAULT_SECONDS, eventSensitivity = EventBed.DEFAULT_SENSITIVITY;
     private int exportFFT = Spectrum.N;
@@ -226,6 +250,11 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         LinearLayout base = new LinearLayout(this);
         base.setOrientation(LinearLayout.HORIZONTAL);
         field = new FieldView(this, this);
+        for (TaskGroup group : TaskGroup.values()) {
+            if (!consoleGroups.containsKey(group.page)
+                || (state != null && group.name().equals(state.getString("group." + group.page.name()))))
+                consoleGroups.put(group.page, group);
+        }
         fallback = new Controls(this, this);
         base.addView(field.screen(this), new LinearLayout.LayoutParams(0, -1, 1.35f));
         base.addView(fallback, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -276,6 +305,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         super.onSaveInstanceState(b);
         b.putInt("afterFolder", afterFolder);
         b.putString("consolePage", page.name());
+        for (TaskGroup group : consoleGroups.values()) b.putString("group." + group.page.name(), group.name());
         b.putBoolean("aboutOpen", aboutOpen);
         if (pendingImport != null)
             b.putString("importUri", pendingImport.toString());
@@ -557,20 +587,19 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         reviewing = false;
         analyze(take, refs, shapes, fftSize(), result.models.clone(), slot, examples, reviewed);
     }
+    void returnToParent() {
+        if (reviewing) showReview(false);
+        else if (toolSettings) configureTool(false);
+        else if (aboutOpen) showAbout(false);
+        else if (workPanel != WorkPanel.NONE) backWorkPanel();
+        else if (separating()) chooseGroup(TaskGroup.REPEATS);
+    }
     private boolean handle(KeyEvent e) {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if ((k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B)
-            && (reviewing || toolSettings || aboutOpen || separating || workPanel != WorkPanel.NONE)) {
-            if (!down) {
-                backWorkPanel();
-                if (!reviewing)
-                    separating = false;
-                reviewing = false;
-                toolSettings = false;
-                aboutOpen = false;
-                refresh();
-            }
+            && (reviewing || toolSettings || aboutOpen || separating() || workPanel != WorkPanel.NONE)) {
+            if (!down) returnToParent();
             return true;
         }
         if (k != KeyEvent.KEYCODE_BUTTON_START && k != KeyEvent.KEYCODE_BUTTON_L1
@@ -794,7 +823,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         refresh();
     }
     void navigate(Controls.Page next) {
-        if (page == next && !reviewing && !toolSettings && !aboutOpen && !separating && workPanel == WorkPanel.NONE)
+        if (page == next && !reviewing && !toolSettings && !aboutOpen && workPanel == WorkPanel.NONE)
             return;
         if (compose.arranging() || next == Controls.Page.ARRANGE) {
             stopAudio();
@@ -804,7 +833,6 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         toolSettings = false;
         reviewing = false;
         aboutOpen = false;
-        separating = false;
         boolean oldGrid = detailSelection();
         page = next;
         if (oldGrid != detailSelection())
@@ -835,7 +863,6 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         if (open && group.isEmpty())
             return;
         reviewing = open;
-        reviewPage = 0;
         refresh();
     }
     boolean closingCapture() {
@@ -850,7 +877,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     }
     void cycleBlend() {
         SpectralPaint.Blend[] modes = SpectralPaint.Blend.values();
-        SpectralPaint.Blend next = modes[(blend().ordinal() + 1) % modes.length];
+        setBlend(modes[(blend().ordinal() + 1) % modes.length]);
+    }
+    void setBlend(SpectralPaint.Blend next) {
         if (tool == Tool.WAND)
             wandBlend = next;
         else
@@ -949,7 +978,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         lensFromPeel = next == WorkPanel.LENS && workPanel == WorkPanel.PEEL;
         if (!lensFromPeel) stopAudio();
         selectedLayer = 0;
-        reviewing = separating = toolSettings = false;
+        reviewing = toolSettings = false;
         workPanel = next;
         if (next == WorkPanel.EDGES) {
             edges = new TimeEdges(frames, end > start ? start : 0, end > start ? end : frames);
@@ -1379,7 +1408,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         revisionLabel = TakeEditor.label(dir, version);
         working = version;
         eventBed = null;
-        separating = false;
+
         reviewing = false;
         setGroup(Collections.emptyList());
         levels = null;
@@ -1593,6 +1622,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     int similarity = Occurrences.DEFAULT_SIMILARITY;
     void setGroup(List<Occurrences.Item> items) {
         if (peeling()) closeWorkPanel();
+        if (group != items) reviewPage = 0;
         exactSearch = null;
         group = items;
     }
@@ -1612,20 +1642,14 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         return eventBed != null && eventBed.seconds == ambienceSeconds
             && eventBed.sensitivity == eventSensitivity && eventBed.size == fftSize();
     }
-    void openSeparation() {
-        if (!ready())
-            return;
-        int at = playFrame();
-        whole();
-        cursor = at;
-        separating = true;
-        if (eventBed != null)
-            setGroup(eventBed.items);
-        refresh();
-    }
     void previewSeparation(int which) {
         if (!ready())
             return;
+        if (end > start) {
+            int at = playFrame();
+            whole();
+            cursor = at;
+        }
         if (which == 0 || eventSettingsReady()) {
             if (which != 0)
                 setGroup(eventBed.items);
@@ -1659,7 +1683,7 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
                     eventBed = rendered;
                     setGroup(rendered.items);
                     status = group.size() + " events · amber";
-                    if (separating && visible) {
+                    if (separating() && visible && !reviewing) {
                         layer(which);
                         transportPlay();
                     }
@@ -2064,18 +2088,6 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
         if (head) edges.fadeIn = n; else edges.fadeOut = n;
         cursor = edges.from;
         refresh();
-    }
-    void fadeParameter(boolean head) {
-        TimeEdges e = edges;
-        if (e == null) return;
-        int framesPerMs = Wave.RATE / 1000;
-        int length = head ? e.inLength() : e.outLength();
-        int maxMs = (e.to-e.from+framesPerMs-1)/framesPerMs;
-        EditDialogs.number(this, head ? "Fade in (ms)" : "Fade out (ms)", 0, maxMs,
-            (length+framesPerMs-1)/framesPerMs, ms -> {
-                if (edges != e) return;
-                edgeFadeFrames(head, ms*framesPerMs);
-            });
     }
     void applyEdges() {
         if (edges == null || !ready() || !edges.changes()) return;

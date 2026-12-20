@@ -334,7 +334,7 @@ final class FieldView extends View {
             else if (!gpuVisible)
                 c.drawBitmap(fullDetail != null ? fullDetail : image, null,
                     new RectF(x(0), y(1), x(app.frames), y(0)), pen);
-            EventBed events = app.separating || app.eventGroup() || app.selectedLayer >= EventBed.EVENTS
+            EventBed events = app.separating() || app.eventGroup() || app.selectedLayer >= EventBed.EVENTS
                 ? app.eventBed : null;
             if (events != displayedEvents) {
                 displayedEvents = events;
