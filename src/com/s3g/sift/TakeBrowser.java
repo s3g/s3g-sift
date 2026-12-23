@@ -313,8 +313,10 @@ final class TakeBrowser {
         Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
         caption(b, name);
         b.setTypeface(app.medium);
-        b.setAllCaps(false);
         b.setSingleLine(true);
+        b.setAllCaps(true);
+        b.setIncludeFontPadding(false);
+        b.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         b.setPadding(0, 0, 0, 0);
         b.setTextSize(14);
         b.setTextColor(

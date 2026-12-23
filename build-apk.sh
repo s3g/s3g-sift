@@ -37,7 +37,7 @@ jar cf "$stage/classes.jar" -C "$stage/classes" .
 "$bt/d8" --min-api 26 --lib "$android" --output "$stage/dex" "$stage/classes.jar"
 "$bt/aapt2" compile --dir res -o "$stage/res.zip"
 "$bt/aapt2" link -R "$stage/res.zip" -I "$android" -A assets -A "$stage/licenses/assets" --manifest "$manifest" \
-    --min-sdk-version 26 --target-sdk-version 34 --version-code 20 --version-name 0.16.0-poc -o "$stage/base.apk"
+    --min-sdk-version 26 --target-sdk-version 34 --version-code 24 --version-name 0.16.4-poc -o "$stage/base.apk"
 (cd "$stage/dex" && zip -q "$stage/base.apk" classes.dex)
 (cd "$stage" && zip -q base.apk lib/arm64-v8a/*.so)
 "$bt/zipalign" -f 4 "$stage/base.apk" "$stage/aligned.apk"

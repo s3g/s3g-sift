@@ -1,6 +1,7 @@
 package com.s3g.sift;
 
 import android.content.res.ColorStateList;
+import android.graphics.drawable.*;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
@@ -13,31 +14,44 @@ final class EditDialogs {
         final TextView label;
         final SeekBar slider;
         final EditText field;
+        private final TextView suffix;
         int min, max;
+        // Draw the rail inside the original 40 dp touch target.
+        private static void styleRail(SeekBar slider) {
+            android.content.Context c = slider.getContext();
+            LayerDrawable track = new LayerDrawable(new Drawable[]{new ColorDrawable(PopupInk.LINE),
+                    new ClipDrawable(new ColorDrawable(SiftActivity.ACCENT), Gravity.START, ClipDrawable.HORIZONTAL)});
+            track.setId(0, android.R.id.background);
+            track.setId(1, android.R.id.progress);
+            for (int layer = 0; layer < 2; layer++) {
+                track.setLayerGravity(layer, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL);
+                track.setLayerHeight(layer, SiftPopup.dp(c, 2));
+            }
+            slider.setProgressTintList(null);
+            slider.setProgressBackgroundTintList(null);
+            slider.setProgressDrawable(track);
+            GradientDrawable marker = new GradientDrawable();
+            marker.setColor(SiftActivity.ACCENT);
+            marker.setSize(SiftPopup.dp(c, 4), SiftPopup.dp(c, 19));
+            slider.setThumbTintList(null);
+            slider.setThumb(marker);
+            slider.setSplitTrack(false);
+            slider.setBackground(null);
+        }
+
         Range(SiftActivity app) {
             super(app);
-            setGravity(Gravity.CENTER_VERTICAL);
-            setMinimumHeight(SiftPopup.dp(app, 49));
+            suffix = SiftPopup.text(app, "", 16, SiftActivity.TEXT);
             label = new TextView(app);
-            label.setTextSize(14);
-            label.setTypeface(app.medium);
-            label.setTextColor(SiftActivity.ACCENT);
-            addView(label, new LayoutParams(0, -2, 1.25f));
+            label.setTypeface(app.mono);
+            label.setTextColor(SiftActivity.MUTED);
             slider = new SeekBar(app);
-            slider.setThumbTintList(ColorStateList.valueOf(SiftActivity.ACCENT));
-            slider.setProgressTintList(ColorStateList.valueOf(SiftActivity.ACCENT));
-            slider.setProgressBackgroundTintList(ColorStateList.valueOf(SiftPopup.SELECTED));
-            slider.setBackground(SiftPopup.face(app, SiftActivity.BG));
-            slider.setPadding(SiftPopup.dp(app, 11), 0, SiftPopup.dp(app, 11), 0);
-            addView(slider, new LayoutParams(0, SiftPopup.dp(app, 40), 1.8f));
+            styleRail(slider);
             field = SiftPopup.input(app, "");
-            field.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             field.setInputType(
                 android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
             field.setTypeface(app.mono);
-            LayoutParams cell = new LayoutParams(0, -2, .8f);
-            cell.leftMargin = SiftPopup.dp(app, 7);
-            addView(field, cell);
+            layoutCard(app);
             slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onStartTrackingTouch(SeekBar s) {}
                 public void onStopTrackingTouch(SeekBar s) {}
@@ -60,10 +74,52 @@ final class EditDialogs {
                 public void afterTextChanged(Editable t) {}
             });
         }
+
+        private void layoutCard(SiftActivity app) {
+            setOrientation(VERTICAL);
+            setAddStatesFromChildren(true);
+            setBackground(PopupInk.parameterCard(app));
+            int inset = SiftPopup.dp(app, 9);
+            setPadding(inset, SiftPopup.dp(app, 7), inset, 0);
+            label.setTextSize(11);
+            label.setIncludeFontPadding(false);
+            addView(label, new LayoutParams(-1, -2));
+
+            LinearLayout readout = new LinearLayout(app);
+            readout.setAddStatesFromChildren(true);
+            readout.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            field.setBackground(null);
+            field.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            field.setIncludeFontPadding(false);
+            field.setPadding(0, 0, 0, 0);
+            field.setMinWidth(0);
+            readout.addView(field, new LayoutParams(-2, -2));
+            suffix.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LayoutParams suffixBox = new LayoutParams(-2, -2);
+            suffixBox.setMarginStart(SiftPopup.dp(app, 4));
+            readout.addView(suffix, suffixBox);
+            readout.setOnClickListener(v -> {
+                field.requestFocusFromTouch();
+                app.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+            readout.setFocusable(false);
+            readout.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(readout, new LayoutParams(-1, -2));
+
+            int railInset = SiftPopup.dp(app, 3);
+            slider.setPadding(railInset, 0, railInset, 0);
+            addView(slider, new LayoutParams(-1, SiftPopup.dp(app, 40)));
+        }
+
         void configure(String name, int min, int max, int value) {
             this.min = min;
             this.max = max;
-            label.setText(name);
+            int units = name.endsWith(")") ? name.lastIndexOf(" (") : -1;
+            String caption = units < 0 ? name : name.substring(0, units);
+            label.setText(caption.toUpperCase(Locale.ROOT));
+            suffix.setText(units < 0 ? "" : name.substring(units + 2, name.length() - 1));
+            suffix.setVisibility(units < 0 ? GONE : VISIBLE);
             field.setContentDescription(name);
             slider.setContentDescription(name + " slider");
             slider.setMax(max - min);
@@ -85,6 +141,20 @@ final class EditDialogs {
             return null;
         }
     }
+    static LinearLayout cardRow(LinearLayout form, Range... cards) {
+        LinearLayout row = new LinearLayout(form.getContext());
+        row.setBaselineAligned(false);
+        for (Range card : cards) {
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+            if (row.getChildCount() > 0) cell.setMarginStart(SiftPopup.dp(form.getContext(), 5));
+            row.addView(card, cell);
+        }
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
+        if (form.getChildCount() > 0) place.topMargin = SiftPopup.dp(form.getContext(), 5);
+        form.addView(row, place);
+        return row;
+    }
+
     static void number(SiftActivity app, String name, int min, int max, int value, IntConsumer applied) {
         SiftPopup popup = new SiftPopup(app, "Parameter", null);
         Range row = new Range(app);
@@ -103,6 +173,10 @@ final class EditDialogs {
     static void fades(SiftActivity app) {
         TimeEdges edges = app.edges;
         if (edges == null || !app.ready()) return;
+        app.showEditorDialog(fadeDialog(app, edges));
+    }
+
+    static SiftPopup fadeDialog(SiftActivity app, TimeEdges edges) {
         int perMs = Wave.RATE / 1000;
         int span = edges.to - edges.from;
         int maxMs = (span + perMs - 1) / perMs;
@@ -111,8 +185,7 @@ final class EditDialogs {
         SiftPopup popup = new SiftPopup(app, "Fades", "Preview the envelope with Play in Trim/Fade.");
         LinearLayout form = popup.form();
         Range in = new Range(app), out = new Range(app);
-        form.addView(in);
-        form.addView(out);
+        cardRow(form, in, out);
         in.configure("Fade in (ms)", 0, maxMs, inMs);
         out.configure("Fade out (ms)", 0, maxMs, outMs);
         popup.cancelAction();
@@ -129,7 +202,7 @@ final class EditDialogs {
             }
             popup.dismiss();
         });
-        app.showEditorDialog(popup);
+        return popup;
     }
     static void process(SiftActivity app) {
         process(app, app.effect);
@@ -151,8 +224,7 @@ final class EditDialogs {
         SiftPopup.processorPicker(app, picker, labels);
         box.addView(picker);
         Range setting = new Range(app), tail = new Range(app);
-        box.addView(setting);
-        box.addView(tail);
+        cardRow(box, setting, tail);
         tail.configure("Tail (ms)", 0, 30000, app.tailMs);
         CheckBox ir = new CheckBox(app);
         ir.setText("Use clipboard impulse");

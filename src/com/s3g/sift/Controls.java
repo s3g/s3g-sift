@@ -340,25 +340,25 @@ final class Controls extends LinearLayout {
         rateChoice = key(rateRow, "WAV rate", app::toggleWavRate);
 
         r = row(groupPanels.get(TaskGroup.AUDIO));
-        input = key(r, "Input mic", app::toggleInput, Key.CHOICE);
-        listen = key(r, "Listen auto", app::toggleListen, Key.CHOICE);
+        input = setupKey(r, "Input mic", app::toggleInput, Key.CHOICE);
+        listen = setupKey(r, "Listen auto", app::toggleListen, Key.CHOICE);
         page = groupPanels.get(TaskGroup.SPECTRUM);
         r = row(page);
         for (int i = 0; i < FFT.length; i++) {
             final int size = FFT[i];
-            sizes[i] = key(r, "FFT " + size, () -> app.setFft(size), Key.CHOICE);
+            sizes[i] = setupKey(r, "FFT " + size, () -> app.setFft(size), Key.CHOICE);
         }
         r = row(page);
         for (SpectrumViewRange.Overlap overlap : SpectrumViewRange.Overlap.values())
             overlaps[overlap.ordinal()] =
-                key(r, "Overlap " + overlap.label, () -> app.setDisplayOverlap(overlap), Key.CHOICE);
+                setupKey(r, "Overlap " + overlap.label, () -> app.setDisplayOverlap(overlap), Key.CHOICE);
         page = groupPanels.get(TaskGroup.FILES);
         r = row(page);
-        libraryFolder = key(r, "Library folder", app::chooseFolder);
-        aboutKey = key(r, "About", () -> app.showAbout(true));
+        libraryFolder = setupKey(r, "Library folder", app::chooseFolder, Key.ACTION);
+        aboutKey = setupKey(r, "About", () -> app.showAbout(true), Key.ACTION);
         r = row(page);
-        usbShare = key(r, "Share USB", app::toggleUsbShare, Key.CHOICE);
-        wifiShare = key(r, "Share WiFi", app::wifiTransfer, Key.CHOICE);
+        usbShare = setupKey(r, "Share USB", app::toggleUsbShare, Key.CHOICE);
+        wifiShare = setupKey(r, "Share WiFi", app::wifiTransfer, Key.CHOICE);
         configSheet = sheet();
         r = row(configSheet);
         selectionGrid = key(r, "Grid", app::selectGrid);
@@ -724,6 +724,12 @@ final class Controls extends LinearLayout {
         addCell(row, v, 5);
         return v;
     }
+    private Key setupKey(LinearLayout row, String name, Runnable action, int kind) {
+        Key key = key(row, name, action, kind);
+        key.flatSetting = true;
+        return key;
+    }
+
     private Key key(LinearLayout row, String name, Runnable action) {
         return key(row, name, action, Key.ACTION);
     }
@@ -1185,7 +1191,7 @@ final class Controls extends LinearLayout {
     private final class Key extends Button {
         static final int BACK = -2, GROUP = -1, ACTION = 0, CHOICE = 1, TAB = 2, PLAY = 3, PAUSE = 4, STOP = 5, ARM = 6, RECORD = 7;
         final int kind;
-        boolean primary;
+        boolean primary, flatSetting;
         final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path triangle = new Path();
         Key(Context c, int kind) {
@@ -1234,6 +1240,7 @@ final class Controls extends LinearLayout {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             int face = primary && isEnabled() ? LIGHT : isSelected() ? ACTIVE : FACE;
+            if (flatSetting) face = isSelected() ? 0xff202720 : 0xff191c16;
             if (kind >= PLAY) {
                 if (kind == PLAY)
                     face = 0xff394a32;
@@ -1256,9 +1263,9 @@ final class Controls extends LinearLayout {
             }
             if (kind == TAB || kind == CHOICE) {
                 ink.setColor(isSelected() ? LIGHT : LINE);
-                c.drawRect(0, h - dp(isSelected() ? 2 : 1), w, h, ink);
+                c.drawRect(0, h - (flatSetting ? PopupInk.hairline(getContext()) : dp(isSelected() ? 2 : 1)), w, h, ink);
             }
-            if (kind == ACTION || kind == CHOICE) {
+            if (!flatSetting && (kind == ACTION || kind == CHOICE)) {
                 ink.setColor(0xff3c4032);
                 c.drawRect(0, 0, w, dp(1), ink);
             }

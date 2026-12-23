@@ -685,12 +685,9 @@ public final class SiftActivity extends Activity implements DisplayManager.Displ
     private void showWifiShare() {
         SiftPopup popup = new SiftPopup(this,"Wi-Fi file sharing","Open this address in a browser on the same Wi-Fi.");
         LinearLayout form = popup.form();
-        TextView url = SiftPopup.text(this,wifiShare.url(),21,TEXT);
-        url.setTextIsSelectable(true);
-        form.addView(url);
-        form.addView(SiftPopup.text(this,"Pairing code    " + wifiShare.code,20,ACCENT));
-        popup.action("Done",false,popup::dismiss);
-        popup.action("Stop sharing",true,() -> { stopWifiShare(); popup.dismiss(); notice("Wi-Fi sharing stopped"); });
+        form.addView(PopupInk.sharingDetails(this, mono, wifiShare.url(), wifiShare.code));
+        popup.action("Stop sharing", false, () -> { stopWifiShare(); popup.dismiss(); notice("Wi-Fi sharing stopped"); });
+        popup.action("Done", true, popup::dismiss);
         showEditorDialog(popup);
     }
     private void stopWifiShare() {

@@ -21,8 +21,9 @@ public final class NavigationCheck extends Instrumentation {
         if (!condition)
             throw new AssertionError(what);
     }
-    private boolean navigationOnly, gpuOnly, lensOnly, wifiOnly, toneOnly, placementOnly, depthOnly, compositionOnly, stereoOnly;
+    private boolean popupLayoutOnly, navigationOnly, gpuOnly, lensOnly, wifiOnly, toneOnly, placementOnly, depthOnly, compositionOnly, stereoOnly;
     public void onCreate(Bundle args) {
+        popupLayoutOnly = args != null && "true".equals(args.getString("popupLayout"));
         navigationOnly = args != null && "true".equals(args.getString("navigation"));
         stereoOnly = args != null && "true".equals(args.getString("stereoField"));
         compositionOnly = args != null && "true".equals(args.getString("composition"));
@@ -796,6 +797,18 @@ public final class NavigationCheck extends Instrumentation {
         main(() -> { assertFits(panel); app.select(0, 0); });
         press("Process"); press("Stereo");
         main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.CUSTOM.ordinal()));
+        main(() -> {
+            Button apply = (Button)control("Apply");
+            check("APPLY".contentEquals(apply.getTransformationMethod().getTransformation(apply.getText(), apply)), "Uppercase command");
+            View page = app.parameterDialog.getWindow().findViewById(android.R.id.content);
+            View screen = app.getWindow().findViewById(android.R.id.content);
+            check(page.getWidth() == screen.getWidth() && page.getHeight() == screen.getHeight(), "Stereo fills upper display");
+            View p = control("High pan slider");
+            while (p.getParent() instanceof View) {
+                p = (View)p.getParent();
+                if (p instanceof ScrollView) check(!p.canScrollVertically(1), "Custom stereo controls fit");
+            }
+        });
         setNumber("Width (%)", 85);
         setNumber("Low crossover (Hz)", 500);
         setNumber("High crossover (Hz)", 350);
@@ -820,8 +833,8 @@ public final class NavigationCheck extends Instrumentation {
         check(stereo, "Stereo preview playback clock");
         popupPress("Stop");
         main(() -> check(!app.playing(), "Stop preview"));
-        popupPress("Cancel");
-        main(() -> check(app.channels == 1 && app.working.equals(dir), "Cancel preserves mono audio"));
+        popupPress("Back");
+        main(() -> check(app.channels == 1 && app.working.equals(dir), "Back preserves mono audio"));
         press("Process"); press("Stereo");
         main(() -> ((Spinner) control("Stereo recipe")).setSelection(StereoField.Recipe.TILT.ordinal()));
         setNumber("Width (%)", 75);
@@ -845,7 +858,7 @@ public final class NavigationCheck extends Instrumentation {
         check(app.channels == 2 && rendered.equals(app.source()), "Redo restores stereo");
         open(dir);
         check(rendered.equals(app.source()) && app.channels == 2, "Reopen stereo revision");
-        return "PASS stereo controls, crossover validation, Original and stereo AudioTrack preview, Stop, Cancel, 24-bit Apply, exact fold-down, Undo, Redo and reopen.";
+        return "PASS stereo controls, crossover validation, Original and stereo AudioTrack preview, Stop, Back, 24-bit Apply, exact fold-down, Undo, Redo and reopen.";
     }
     private String navigationChecks() throws Exception {
         File take = new File(new File(app.getFilesDir(), "takes"), "navigation-" + UUID.randomUUID());
@@ -1469,12 +1482,126 @@ public final class NavigationCheck extends Instrumentation {
             }
         }
     }
+    private static void checkInk(ViewGroup root, View view, Bitmap image, String message) {
+        int[] child = new int[2], parent = new int[2];
+        view.getLocationInWindow(child);
+        root.getLocationInWindow(parent);
+        Rect box = new Rect(0, 0, view.getWidth(), view.getHeight());
+        box.offset(child[0]-parent[0], child[1]-parent[1]);
+        check(box.intersect(0, 0, image.getWidth(), image.getHeight()), message);
+        int total = 0;
+        for (int y=box.top+box.height()/5; y<box.bottom-box.height()/5; y++)
+            for (int x=box.left; x<box.right; x++) if (Color.green(image.getPixel(x,y)) > 135) total++;
+        check(total > 12, message);
+    }
+
+    // Attach the production widgets to a private display so Android runs its normal layout,
+    // text scrolling and drawing passes without opening either of the performer's screens.
+    private void popupLayout() throws Exception {
+        android.content.Context target = getTargetContext();
+        int width = SiftPopup.dp(target, 602), height = SiftPopup.dp(target, 400);
+        android.media.ImageReader surface = android.media.ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+        android.hardware.display.DisplayManager displays = target.getSystemService(android.hardware.display.DisplayManager.class);
+        android.hardware.display.VirtualDisplay display = displays.createVirtualDisplay("SIFT popup check", width, height,
+                target.getResources().getDisplayMetrics().densityDpi, surface.getSurface(),
+                android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION |
+                android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+        final Presentation[] preview = new Presentation[1];
+        try {
+            check(display != null, "Private test display");
+            CountDownLatch drawn = new CountDownLatch(1);
+            main(() -> {
+                Presentation window = new Presentation(target, display.getDisplay());
+                preview[0] = window;
+                try {
+                    Intent intent = new Intent().setClassName(target.getPackageName(), SiftActivity.class.getName());
+                    android.content.pm.ActivityInfo info = target.getPackageManager().getActivityInfo(intent.getComponent(), 0);
+                    SiftActivity owner = (SiftActivity) newActivity(SiftActivity.class, window.getContext(), new Binder(),
+                            (Application) target.getApplicationContext(), intent, info, "Popup layout", null, null, null);
+                    owner.setTheme(info.getThemeResource());
+                    owner.mono = Typeface.createFromAsset(owner.getAssets(), "fonts/IBMPlexMono-Regular.ttf");
+                    owner.medium = Typeface.createFromAsset(owner.getAssets(), "fonts/IBMPlexMono-Medium.ttf");
+                    TimeEdges edges = new TimeEdges(Wave.RATE, 0, Wave.RATE);
+                    edges.fadeIn = 101 * (Wave.RATE / 1000);
+                    edges.fadeOut = 199 * (Wave.RATE / 1000);
+                    SiftPopup dialog = EditDialogs.fadeDialog(owner, edges);
+                    ViewGroup holder = dialog.findViewById(android.R.id.content);
+                    View panel = holder.getChildAt(0);
+                    holder.removeView(panel);
+                    window.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                    window.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+                    window.setContentView(panel);
+                    panel.getViewTreeObserver().addOnDrawListener(drawn::countDown);
+                    window.show();
+                    panel.requestFocusFromTouch();
+                } catch (Exception e) { throw new AssertionError(e); }
+            });
+            check(drawn.await(8, TimeUnit.SECONDS), "Android rendered popup on private display");
+            main(() -> {
+                ViewGroup content = preview[0].findViewById(android.R.id.content);
+                ViewGroup panel = (ViewGroup) content.getChildAt(0);
+                EditDialogs.Range first = (EditDialogs.Range) find(panel, "Fade in (ms) slider").getParent();
+                EditDialogs.Range second = (EditDialogs.Range) find(panel, "Fade out (ms) slider").getParent();
+                check(Math.abs(first.getWidth() - second.getWidth()) <= 1 &&
+                    second.getLeft() - first.getRight() == SiftPopup.dp(target, 5), "Equal width with engine grid gutter");
+                check(first.getTop() == second.getTop() && first.getBottom() == second.getBottom(), "Aligned card edges");
+                int[] a = new int[2], b = new int[2];
+                for (View[] pair : new View[][]{{first.label,second.label}, {first.field,second.field}, {first.slider,second.slider}}) {
+                    pair[0].getLocationInWindow(a);
+                    pair[1].getLocationInWindow(b);
+                    check(a[1] == b[1] && a[0] - first.getLeft() == b[0] - second.getLeft(), "Matching content insets");
+                }
+                check(first.field.getBaseline() == second.field.getBaseline(), "Aligned numeric baselines");
+                check(first.label.getText().equals("FADE IN") && second.label.getText().equals("FADE OUT"), "Card labels");
+                check(first.slider.getHeight() >= SiftPopup.dp(target, 40), "Slider touch target");
+                check(first.slider.getThumb().getIntrinsicWidth() == SiftPopup.dp(target, 4), "Engine parameter marker");
+                Bitmap image = Bitmap.createBitmap(panel.getWidth(), panel.getHeight(), Bitmap.Config.ARGB_8888);
+                try {
+                    panel.draw(new Canvas(image));
+                    Rect bounds = new Rect(0, 0, first.slider.getWidth(), first.slider.getHeight());
+                    panel.offsetDescendantRectToMyCoords(first.slider, bounds);
+                    check(image.getPixel(bounds.centerX(), bounds.top+1) == PopupInk.PARAMETER_FILL, "Continuous parameter box face");
+                    check(image.getPixel(bounds.centerX(), bounds.centerY()) != PopupInk.PARAMETER_FILL ||
+                          image.getPixel(bounds.centerX(), bounds.centerY()-1) != PopupInk.PARAMETER_FILL, "Visible rail");
+                    try (FileOutputStream out = new FileOutputStream(new File(target.getCacheDir(), "popup-layout.png"))) {
+                        image.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                    checkInk(panel, first.field, image, "Numeric entry is legible");
+                    checkInk(panel, second.field, image, "Second value is legible");
+                    ArrayList<View> confirm = new ArrayList<>();
+                    panel.findViewsWithText(confirm, "Set fades", View.FIND_VIEWS_WITH_TEXT);
+                    check(confirm.size()==1, "Apply action present");
+                    checkInk(panel, confirm.get(0), image, "Apply action is legible");
+                    first.field.setText("325");
+                    check(first.slider.getProgress()==325 && second.slider.getProgress()==199, "Exact entry changes only fade in");
+                    tap(second.slider, second.slider.getWidth()*3/4, second.slider.getHeight()/2);
+                    check(second.slider.getProgress()>700 && second.slider.getProgress()<800 &&
+                        Integer.toString(second.slider.getProgress()).contentEquals(second.field.getText()) &&
+                        first.slider.getProgress()==325, "Touch changes only fade out and updates its value");
+                    second.field.setText("1001");
+                    check(second.value(true)==null && second.field.getError()!=null, "Duration bounded by the selection");
+                } catch (IOException e) { throw new AssertionError(e); }
+                finally { image.recycle(); }
+            });
+        } finally {
+            main(() -> { if (preview[0]!=null) preview[0].dismiss(); });
+            if (display!=null) display.release();
+            surface.close();
+        }
+    }
+
     public void onStart() {
         Bundle report = new Bundle();
         int code = Activity.RESULT_CANCELED;
         try {
             String pkg = getTargetContext().getPackageName();
             check(pkg.equals("com.s3g.sift.navigationtest"), "Requires isolated package");
+            if (popupLayoutOnly) {
+                popupLayout();
+                report.putString("stream", "PASS SIFT popup rendering, slider touch area and exact entry");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
             app = (SiftActivity) startActivitySync(new Intent()
                                                        .setClassName(pkg, "com.s3g.sift.SiftActivity")
                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
